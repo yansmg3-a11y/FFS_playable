@@ -15,7 +15,7 @@ local camera = workspace.CurrentCamera
 
 -- ========= GITHUB SETTINGS =========
 -- Change YOURNAME and YOURREPO. The repo must be public.
-local BASE = "https://raw.githubusercontent.com/YOURNAME/YOURREPO/main/"
+local BASE = "raw.githubusercontent.com/yansmg3-a11y/FFS_playable/refs/heads/main/FoxoSchoolhouse.client.lua"
 local FOLDER = "FoxoAssets/" -- downloaded copies are saved here
 -- Each value is a file name in the GitHub folder, or a Roblox asset ID number (for Studio)
 local IMG = {
