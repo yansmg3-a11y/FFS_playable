@@ -572,6 +572,7 @@ do
 	}
 	-- openings that get a door: picture, wall direction, wall position, middle of the opening
 	local DOORS = {
+		{"SwingDoor", "z", 31, -40}, -- the way out to the yard
 		{"DoorOrange", "x", -69, 42}, {"DoorOrange", "z", 27, -46}, {"DoorOrange", "z", 31, -54}, {"DoorOrange", "z", 31, -32},
 		{"DoorOrange", "z", 31, -24}, {"DoorOrange", "z", 33, -60}, {"DoorYellow", "x", -43, 36}, {"DoorYellow", "x", -35, 56},
 		{"DoorYellow", "x", -29, 60}, {"DoorYellow", "z", 39, -30}, {"DoorYellow", "z", 45, -58}, {"DoorYellow", "z", 57, -60},
@@ -677,6 +678,37 @@ do
 		end
 	end
 
+	-- the yard: a metal fence, a wall of trees behind it and a few trees to walk around
+	local function buildYard()
+		local fence, forest = asset("Env_MetalFence.png"), asset("TreeWall.png")
+		-- wall direction, position, start, end, which way is outward
+		for _, f in { { "x", -79, -41, 31, -1 }, { "x", -15, -41, 31, 1 }, { "z", -41, -79, -15, -1 },
+			{ "z", 31, -79, -65, 1 }, { "z", 31, -21, -15, 1 } } do
+			local alongX, at, middle, long = f[1] == "z", f[2], (f[3] + f[4]) / 2, (f[4] - f[3]) * SCHOOL_SCALE
+			local function place(out, height, thick)
+				local x, z = alongX and middle or at + out, alongX and at + out or middle
+				local size = alongX and Vector3.new(long, height, thick) or Vector3.new(thick, height, long)
+				return piece(2, size, CFrame.new(schoolPoint(x, height / 2 / SCHOOL_SCALE, z))), sides(size)
+			end
+			local wire, wireFaces = place(0, TILE, 0.4)
+			wire.Name, wire.Transparency = "Fence", 1
+			cover(wire, fence, wireFaces)
+			local trees, treeFaces = place(f[5], 24, 0.2)
+			trees.Name, trees.Transparency, trees.CanCollide, trees.CanQuery = "TreeWall", 1, false, false
+			cover(trees, forest, treeFaces, 36, 24)
+		end
+		local picture = asset("Tree.png")
+		for _, t in { { -72, -30 }, { -58, -34 }, { -40, -28 }, { -24, -33 }, { -66, -14 }, { -50, -8 }, { -28, -12 },
+			{ -72, 8 }, { -56, 12 }, { -30, 6 }, { -20, 18 }, { -68, 22 } } do
+			local foot = schoolPoint(t[1], 0, t[2])
+			local trunk = piece(2, Vector3.new(1.5, 8, 1.5), CFrame.new(foot + Vector3.new(0, 4, 0)))
+			trunk.Name, trunk.Transparency = "Tree", 1
+			local bb = make("BillboardGui", { Size = UDim2.fromScale(15, 22), LightInfluence = 0,
+				StudsOffsetWorldSpace = Vector3.new(0, 7, 0) }, trunk)
+			make("ImageLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Image = picture }, bb)
+		end
+	end
+
 	function buildSchool()
 		if schoolFolder and schoolFolder.Parent then return end
 		schoolFolder = make("Folder", { Name = "FoxoSchool" }, workspace)
@@ -689,10 +721,14 @@ do
 			local nx, nz = math.max(1, math.round(b[4] / 2)), math.max(1, math.round(b[6] / 2))
 			if b[4] > 40 and b[6] > 40 then nx, nz = 1, 1 end -- the big field outside stays whole
 			local wx, wz = b[4] / nx, b[6] / nz
+			local field = b[4] > 40 and b[6] > 40
 			for i = 0, nx - 1 do
 				for j = 0, nz - 1 do
-					table.insert(tiles, { b[1] - b[4] / 2 + (i + 0.5) * wx, b[2], b[3] - b[6] / 2 + (j + 0.5) * wz,
-						wx, b[5], wz, b[7] })
+					local x, z = b[1] - b[4] / 2 + (i + 0.5) * wx, b[3] - b[6] / 2 + (j + 0.5) * wz
+					local doorway = b[7] == 2 and math.abs(z - 31) < 0.1 and math.abs(x + 40) < 0.5
+					if not doorway then
+						table.insert(tiles, { x, field and b[2] - 0.03 or b[2], z, wx, b[5], wz, b[7], field })
+					end
 				end
 			end
 		end
@@ -700,7 +736,9 @@ do
 			local size = Vector3.new(b[4], b[5], b[6]) * SCHOOL_SCALE
 			local centre = schoolPoint(b[1], b[2], b[3])
 			local part = piece(b[7], size, CFrame.new(centre))
-			if b[7] == 1 then
+			if b[8] then
+				part.Name, part.Material, part.Color = "Grass", Enum.Material.Grass, Color3.fromRGB(60, 130, 40)
+			elseif b[7] == 1 then
 				cover(part, carpet, { Enum.NormalId.Top })
 			elseif b[7] == 3 then
 				cover(part, ceiling, { Enum.NormalId.Bottom })
@@ -719,6 +757,7 @@ do
 			if b[7] == 2 and b[5] == 2 and length >= 6 then
 				local centre = schoolPoint(b[1], b[2], b[3])
 				for i = 1, length // 2 - 1, 4 do
+					if math.abs(b[3] - 31) < 0.1 and math.abs(b[1] - length / 2 + (i + 0.5) * 2 + 40) < 0.5 then continue end
 					windows += 1
 					local offset = (alongX and Vector3.xAxis or Vector3.zAxis) * ((i + 0.5) * 2 - length / 2) * SCHOOL_SCALE
 					local window, faces = panel(alongX, TILE, TILE, centre + offset, 0.8)
@@ -734,6 +773,7 @@ do
 			lightUp(desk, "Color", d[1], d[2], desk.Color)
 		end
 		for _, door in DOORS do addDoor(table.unpack(door)) end
+		buildYard()
 
 		-- doors open while you or Foxo are close
 		task.spawn(function()
@@ -767,8 +807,27 @@ do
 	end
 end
 
+local schoolMissing = false -- some pictures were not on GitHub last time
+
 function moveToSchool(root)
+	if schoolMissing and schoolFolder then schoolFolder:Destroy() end -- try the pictures again
 	buildSchool()
+	local missing = {}
+	for _, name in { "BrickWall", "BrickWallFade", "BrickWall_Window", "BrickWall_WindowBroken", "Ceiling",
+		"Classic_OrangeCarpet", "DoorOrange", "DoorOrange_Open", "DoorYellow", "DoorYellow_Open", "ElevatorDoor",
+		"ElevatorDoorOpen", "ElevatorWall", "SwingDoor", "SwingDoor_Open" } do
+		if asset("Env_" .. name .. ".png") == "" then table.insert(missing, "Env_" .. name .. ".png") end
+	end
+	for _, file in { "Env_MetalFence.png", "Tree.png", "TreeWall.png" } do
+		if asset(file) == "" then table.insert(missing, file) end
+	end
+	schoolMissing = #missing > 0
+	if schoolMissing then
+		local note = text(gui, UDim2.new(0.2, 0, 0.25, 0), UDim2.new(0.6, 0, 0, 90),
+			#missing .. " school pictures are missing on GitHub. Upload them into textures/ (first: " .. missing[1] .. ")", 20)
+		note.TextWrapped = true
+		Debris:AddItem(note, 15)
+	end
 	-- the middle of the long main hall
 	root.CFrame = CFrame.new(schoolPoint(-46, 0, 42) + Vector3.new(0, 4, 0))
 	root.AssemblyLinearVelocity = Vector3.zero
