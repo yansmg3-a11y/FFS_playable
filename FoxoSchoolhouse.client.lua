@@ -15,7 +15,7 @@ local camera = workspace.CurrentCamera
 
 -- ========= GITHUB SETTINGS =========
 -- Change YOURNAME and YOURREPO. The repo must be public.
-local BASE = "raw.githubusercontent.com/yansmg3-a11y/FFS_playable/refs/heads/main/FoxoSchoolhouse.client.lua"
+local BASE = "https://raw.githubusercontent.com/yansmg3-a11y/FFS_playable/main/"
 local FOLDER = "FoxoAssets/" -- downloaded copies are saved here
 -- Each value is a file name in the GitHub folder, or a Roblox asset ID number (for Studio)
 local IMG = {
@@ -48,6 +48,7 @@ local SONGS = {
 local TOTAL_COMICS = 8
 
 local cache = {}
+local loadError -- first loading problem, shown on screen
 local function asset(v)
 	if type(v) == "number" then return v == 0 and "" or "rbxassetid://" .. v end
 	if not v or v == "" then return "" end
@@ -59,10 +60,16 @@ local function asset(v)
 		local sub = (ext == "wav" or ext == "mp3" or ext == "ogg") and "sounds/" or "textures/"
 		if makefolder and not isfolder(FOLDER .. sub) then makefolder(FOLDER .. sub) end
 		local path = FOLDER .. sub .. v
-		if not isfile(path) then writefile(path, game:HttpGet(BASE .. sub .. v)) end
+		if not isfile(path) or (readfile and readfile(path):sub(1, 3) == "404") then
+			assert(not BASE:find("YOURNAME"), "edit the BASE line with your GitHub name and repo")
+			local data = game:HttpGet(BASE .. sub .. v)
+			assert(data:sub(1, 3) ~= "404", "not found on GitHub: " .. sub .. v)
+			writefile(path, data)
+		end
 		return getcustomasset(path)
 	end)
 	if not ok then
+		loadError = loadError or (v .. ": " .. tostring(result))
 		warn("Could not load " .. v .. ": " .. tostring(result))
 		return ""
 	end
@@ -530,7 +537,7 @@ local close = make("ImageButton", { BackgroundTransparency = 1, Position = UDim2
 	ImageRectSize = Vector2.new(30, 30) }, mp)
 close.Activated:Connect(function() mp.Visible = false end)
 local function toggleMusic() mp.Visible = not mp.Visible end
-button(gui, UDim2.new(1, -82, 0, 162), UDim2.fromOffset(70, 30), "MUSIC", toggleMusic)
+button(gui, UDim2.new(1, -190, 0, 12), UDim2.fromOffset(70, 30), "MUSIC", toggleMusic)
 
 -- ========= FOXO TOGGLE =========
 local foxoButton
@@ -546,7 +553,7 @@ local function toggleFoxo()
 	showFoxo()
 	foxoButton.Text = foxoOn and "FOXO: ON" or "FOXO: OFF"
 end
-foxoButton = button(gui, UDim2.new(1, -112, 0, 198), UDim2.fromOffset(100, 30), "FOXO: ON", toggleFoxo)
+foxoButton = button(gui, UDim2.new(1, -112, 0, 12), UDim2.fromOffset(100, 30), "FOXO: ON", toggleFoxo)
 
 -- ========= CONTROLS =========
 if UIS.TouchEnabled then
@@ -585,6 +592,12 @@ UIS.InputChanged:Connect(function(input, processed)
 		refresh()
 	end
 end)
+
+if loadError then
+	local e = text(gui, UDim2.new(0.15, 0, 0.3, 0), UDim2.new(0.7, 0, 0, 90), "LOAD ERROR: " .. loadError, 18)
+	e.BackgroundTransparency, e.BackgroundColor3 = 0.2, Color3.fromRGB(120, 0, 0)
+	Debris:AddItem(e, 30)
+end
 
 -- ========= LOOP =========
 RunService:BindToRenderStep("FoxoLook", Enum.RenderPriority.Camera.Value + 1, function()
