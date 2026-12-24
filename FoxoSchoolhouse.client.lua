@@ -1,0 +1,539 @@
+-- Fan-made Foxo's Fun Schoolhouse style game. LocalScript in StarterPlayer > StarterPlayerScripts
+-- PC: WASD, Shift run, 1-5/scroll pick slot, click item to grab, E or right-click use, Q look back, M music
+-- Mobile: normal thumbstick and jump, tap items to grab, tap slots, RUN / USE / LOOK / MUSIC buttons
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local Debris = game:GetService("Debris")
+local Lighting = game:GetService("Lighting")
+local StarterGui = game:GetService("StarterGui")
+local PathfindingService = game:GetService("PathfindingService")
+
+local player = Players.LocalPlayer
+local camera = workspace.CurrentCamera
+
+-- ========= GITHUB SETTINGS =========
+-- Change YOURNAME and YOURREPO. The repo must be public.
+local BASE = "https://raw.githubusercontent.com/YOURNAME/YOURREPO/main/FoxoAssets/"
+local FOLDER = "FoxoAssets/" -- downloaded copies are saved here
+-- Each value is a file name in the GitHub folder, or a Roblox asset ID number (for Studio)
+local IMG = {
+	items = "ItemSheet.png",
+	slots = "ItemSlotsSheet.png",
+	stamina = "StaminaBarSheet.png",
+	health = "HealthBarSheet.png",
+	extSheet = "Item_FireExtinguisherSheet.png",
+	malletSheet = "Item_SwingingMalletSheet.png",
+	bucket = "WaterBucketFall.png",
+	splash = "WaterSplash.png",
+	cursor = "CursorNew.png",
+	foxo = "Foxo_AngerSheet_roblox.png",
+	media = "Permis_MediaPlayer_Main.png",
+	buttons = "Permis_MediaPlayer_ButtonSheet.png",
+	viz = "Permis_MediaPlayer_Viz0Sheet.png",
+}
+local SFX = { splash = "sfx_WaterSplash.wav", slap = "", spray = "", scream = "", grab = "",
+	mallet = "", clock = "", melodica = "" }
+local SONGS = {
+	{ name = "Trail Intro", id = "trailIntro.wav" },
+	{ name = "Trail", id = "trail.wav" },
+	{ name = "Agony Tutorial", id = "agonyTutorial.wav" },
+	{ name = "Graduation", id = "graduation.wav" },
+	{ name = "Devtest Main", id = "devtest_main.wav" },
+	{ name = "Devtest Loop", id = "devtest_loop.wav" },
+}
+local TOTAL_COMICS = 8
+
+local cache = {}
+local function asset(v)
+	if type(v) == "number" then return v == 0 and "" or "rbxassetid://" .. v end
+	if not v or v == "" then return "" end
+	if cache[v] then return cache[v] end
+	local ok, result = pcall(function()
+		assert(writefile and isfile and getcustomasset, "this environment cannot load files from a URL")
+		if makefolder and not isfolder("FoxoAssets") then makefolder("FoxoAssets") end
+		local path = FOLDER .. v
+		if not isfile(path) then writefile(path, game:HttpGet(BASE .. v)) end
+		return getcustomasset(path)
+	end)
+	if not ok then
+		warn("Could not load " .. v .. ": " .. tostring(result))
+		return ""
+	end
+	cache[v] = result
+	return result
+end
+
+-- item data: col,row = position on ItemSheet
+local ITEMS = {
+	oos = { name = "Foxo O's", col = 1, row = 0 },
+	ext = { name = "Fire Extinguisher", col = 2, row = 0 },
+	fire = { name = "Placeable Fire", col = 3, row = 0 },
+	water = { name = "Water Bucket of Water", col = 4, row = 0 },
+	clock = { name = "Slowly Ticking Clock", col = 0, row = 1 },
+	rng = { name = "Bottle of RNG", col = 3, row = 1 },
+	mallet = { name = "Swinging Mallet", col = 4, row = 1 },
+	melodica = { name = "Melodica", col = 5, row = 1 },
+}
+
+local slots, selected = {}, 1
+local stamina, hp, comics = 100, 100, 0
+local running, looking = false, false
+local lastHit = 0
+
+local world = Instance.new("Folder")
+world.Name, world.Parent = "FoxoLocal", workspace
+
+-- ========= UI HELPERS =========
+local gui = Instance.new("ScreenGui")
+gui.Name, gui.ResetOnSpawn = "FoxoHUD", false
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local function make(class, props, parent)
+	local o = Instance.new(class)
+	for k, v in props do o[k] = v end
+	o.Parent = parent
+	return o
+end
+local function image(parent, id, pos, size, props)
+	local o = make("ImageLabel", { BackgroundTransparency = 1, Image = asset(id), Position = pos,
+		Size = size, ResampleMode = Enum.ResamplerMode.Pixelated }, parent)
+	for k, v in props or {} do o[k] = v end
+	return o
+end
+local function text(parent, pos, size, str, ts)
+	return make("TextLabel", { BackgroundTransparency = 1, Position = pos, Size = size, Text = str,
+		Font = Enum.Font.Bodoni, TextSize = ts, TextColor3 = Color3.new(1, 1, 1), TextStrokeTransparency = 0,
+		TextWrapped = true }, parent)
+end
+local function button(parent, pos, size, str, fn)
+	local b = make("TextButton", { Position = pos, Size = size, Text = str, TextSize = 16,
+		Font = Enum.Font.FredokaOne, BackgroundColor3 = Color3.fromRGB(255, 150, 0),
+		TextColor3 = Color3.new(1, 1, 1) }, parent)
+	make("UICorner", { CornerRadius = UDim.new(0.3, 0) }, b)
+	b.Activated:Connect(fn)
+	return b
+end
+
+local function sound(name)
+	local id = asset(SFX[name])
+	if id == "" then return end
+	local s = make("Sound", { SoundId = id }, gui)
+	s:Play()
+	Debris:AddItem(s, 10)
+end
+
+local captions = make("Frame", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 1),
+	Position = UDim2.new(0.5, 0, 0.82, 0), Size = UDim2.fromOffset(260, 150) }, gui)
+make("UIListLayout", { VerticalAlignment = Enum.VerticalAlignment.Bottom,
+	HorizontalAlignment = Enum.HorizontalAlignment.Center, Padding = UDim.new(0, 4) }, captions)
+local function caption(str)
+	local c = text(captions, UDim2.new(), UDim2.fromOffset(180, 28), str, 20)
+	c.BackgroundTransparency, c.BackgroundColor3 = 0.4, Color3.new(0, 0, 0)
+	Debris:AddItem(c, 1.5)
+end
+
+-- ========= HUD =========
+local comicText = text(gui, UDim2.fromOffset(12, 60), UDim2.fromOffset(180, 30), "", 24)
+comicText.TextXAlignment = Enum.TextXAlignment.Left
+
+local slotImg = image(gui, IMG.slots, UDim2.new(1, -210, 0, 60), UDim2.fromOffset(198, 50),
+	{ ImageRectSize = Vector2.new(198, 50) })
+local itemName = text(slotImg, UDim2.fromOffset(0, 52), UDim2.fromOffset(198, 46), "Nothing", 22)
+itemName.TextXAlignment, itemName.TextYAlignment = Enum.TextXAlignment.Right, Enum.TextYAlignment.Top
+
+local slotIcons = {}
+local function refresh()
+	slotImg.ImageRectOffset = Vector2.new(0, selected * 50)
+	for i = 1, 5 do
+		local it = ITEMS[slots[i]]
+		slotIcons[i].ImageTransparency = it and 0 or 1
+		if it then slotIcons[i].ImageRectOffset = Vector2.new(it.col * 32, it.row * 32) end
+	end
+	itemName.Text = ITEMS[slots[selected]] and ITEMS[slots[selected]].name or "Nothing"
+	comicText.Text = comics .. "/" .. TOTAL_COMICS .. " Comics"
+end
+for i, x in { 24, 62, 99, 137, 174 } do
+	local b = make("ImageButton", { BackgroundTransparency = 1, Position = UDim2.fromOffset(x - 17, 8),
+		Size = UDim2.fromOffset(34, 34), Image = asset(IMG.items), ImageRectSize = Vector2.new(32, 32) }, slotImg)
+	b.Activated:Connect(function() selected = i; refresh() end)
+	slotIcons[i] = b
+end
+
+local function bar(sheet, pos)
+	local holder = image(gui, 0, pos, UDim2.fromOffset(170, 41))
+	local fill = image(holder, sheet, UDim2.fromOffset(7, 7), UDim2.fromOffset(156, 26),
+		{ ImageRectOffset = Vector2.new(0, 41), ImageRectSize = Vector2.new(156, 26), ZIndex = 2 })
+	image(holder, sheet, UDim2.new(), UDim2.fromScale(1, 1), { ImageRectSize = Vector2.new(170, 41), ZIndex = 3 })
+	return holder, function(a)
+		a = math.clamp(a, 0, 1)
+		fill.Size = UDim2.fromOffset(156 * a, 26)
+		fill.ImageRectSize = Vector2.new(math.max(1, 156 * a), 26)
+		fill.Visible = a > 0
+	end
+end
+-- top of the left side on phones so the thumbstick does not cover it
+local barY = UIS.TouchEnabled and UDim2.fromOffset(12, 94) or UDim2.new(0, 12, 1, -56)
+local _, setStamina = bar(IMG.stamina, barY)
+local hpHolder, setHp = bar(IMG.health, barY + UDim2.fromOffset(0, UIS.TouchEnabled and 46 or -46))
+
+-- ========= PLAYER =========
+local function getChar()
+	local c = player.Character
+	local h = c and c:FindFirstChildOfClass("Humanoid")
+	local r = c and c:FindFirstChild("HumanoidRootPart")
+	if h and r and h.Health > 0 then return h, r, c end
+end
+
+local function floorAt(pos)
+	local p = RaycastParams.new()
+	p.FilterDescendantsInstances = { player.Character, world }
+	local hit = workspace:Raycast(pos + Vector3.new(0, 2, 0), Vector3.new(0, -30, 0), p)
+	return hit and hit.Position or pos - Vector3.new(0, 3, 0)
+end
+
+local function billboard(cf, sheet, w, h, life)
+	local p = make("Part", { Anchored = true, CanCollide = false, CanQuery = false, Transparency = 1,
+		Size = Vector3.one, CFrame = cf }, world)
+	local bb = make("BillboardGui", { Size = UDim2.fromScale(w, h), LightInfluence = 0 }, p)
+	local img = image(bb, sheet, UDim2.new(), UDim2.fromScale(1, 1))
+	if life then Debris:AddItem(p, life) end
+	return p, img
+end
+
+local function animate(img, fw, fh, count, delayTime)
+	task.spawn(function()
+		for i = 0, count - 1 do
+			img.ImageRectSize = Vector2.new(fw, fh)
+			img.ImageRectOffset = Vector2.new(i * fw, 0)
+			task.wait(delayTime)
+		end
+	end)
+end
+
+-- ========= FOXO =========
+local foxo, foxoImg = billboard(CFrame.new(), IMG.foxo, 6, 8.5)
+foxoImg.ImageRectSize = Vector2.new(140, 200)
+local stunned, slowed, fast = 0, 0, false
+local lure, puddles = nil, {}
+local path = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 6 })
+
+local function spawnFoxo(root)
+	foxo.CFrame = CFrame.new(floorAt(root.Position - root.CFrame.LookVector * 60) + Vector3.new(0, 4.25, 0))
+end
+
+local function wet(pos)
+	for p in puddles do
+		if (Vector3.new(pos.X, p.Position.Y, pos.Z) - p.Position).Magnitude < 6 then return true end
+	end
+	return false
+end
+
+local function frame(col, row) foxoImg.ImageRectOffset = Vector2.new(col * 140, row * 200) end
+
+task.spawn(function()
+	while true do
+		local interval = math.max(0.35, 1.2 - comics * 0.1)
+		if fast then interval = 0.2 elseif os.clock() < slowed then interval = 2.5 end
+		task.wait(interval)
+		local _, root = getChar()
+		if not root or comics >= TOTAL_COMICS then continue end
+		if os.clock() < stunned then
+			frame(math.floor(os.clock() * 4) % 2, 1)
+			continue
+		end
+		if lure and not lure.Parent then lure = nil end
+		local goal = lure and lure.Position or root.Position
+		local from = floorAt(foxo.Position)
+		if (goal - foxo.Position).Magnitude < 6 and lure then
+			task.wait(10) -- putting the fire out
+			if lure then lure:Destroy() lure = nil end
+			continue
+		end
+		path:ComputeAsync(from, floorAt(goal))
+		local points = path.Status == Enum.PathStatus.Success and path:GetWaypoints() or {}
+		local left = (goal - foxo.Position).Magnitude > 90 and 16 or 6 -- big bounce when far
+		local here = from
+		for i = 2, #points do
+			local d = points[i].Position - here
+			local step = math.min(left, d.Magnitude)
+			local nextPos = step > 0 and here + d.Unit * step or here
+			if wet(nextPos) then break end
+			here, left = nextPos, left - step
+			if left <= 0 then break end
+		end
+		if os.clock() < stunned then continue end
+		TweenService:Create(foxo, TweenInfo.new(0.15), { CFrame = CFrame.new(here + Vector3.new(0, 4.25, 0)) }):Play()
+		caption("*SLAP*")
+		sound("slap")
+		for i = 0, 4 do
+			frame(i, 0)
+			task.wait(0.04)
+		end
+	end
+end)
+
+-- ========= ITEM USE =========
+local function nearFoxo(root, range) return (foxo.Position - root.Position).Magnitude < range end
+
+local function stun(seconds)
+	stunned = os.clock() + seconds
+	frame(0, 1)
+	caption("*Loud screaming*")
+	sound("scream")
+end
+
+local use = {}
+function use.oos() stamina = 125 end
+
+function use.ext(root)
+	caption("*Fire extinguisher*")
+	sound("spray")
+	local can, img = billboard(root.CFrame * CFrame.new(0, 0, -3), IMG.extSheet, 2, 2, 4)
+	animate(img, 32, 32, 5, 0.1)
+	TweenService:Create(can, TweenInfo.new(0.5), { CFrame = CFrame.new(floorAt(can.Position) + Vector3.new(0, 1, 0)) }):Play()
+	local fog = make("Atmosphere", { Density = 0.75, Haze = 8, Color = Color3.new(1, 1, 1) }, Lighting)
+	TweenService:Create(fog, TweenInfo.new(6, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Density = 0 }):Play()
+	Debris:AddItem(fog, 6)
+	if nearFoxo(root, 35) then stun(6) end
+end
+
+function use.fire(root)
+	local p = make("Part", { Anchored = true, CanCollide = false, CanQuery = false, Transparency = 1,
+		Size = Vector3.new(2, 1, 2), CFrame = CFrame.new(floorAt(root.Position + root.CFrame.LookVector * 6)) }, world)
+	make("Fire", { Size = 6 }, p)
+	Debris:AddItem(p, 25)
+	lure = p
+end
+
+function use.water(root)
+	local pos = floorAt(root.Position + root.CFrame.LookVector * 6)
+	local _, img = billboard(CFrame.new(pos + Vector3.new(0, 1.5, 0)), IMG.bucket, 3, 3, 8)
+	animate(img, 64, 64, 4, 0.12)
+	task.delay(0.5, function()
+		local p = make("Part", { Anchored = true, CanCollide = false, CanQuery = false, Transparency = 1,
+			Size = Vector3.new(12, 0.1, 12), CFrame = CFrame.new(pos + Vector3.new(0, 0.1, 0)) }, world)
+		local sg = make("SurfaceGui", { Face = Enum.NormalId.Top }, p)
+		local splash = image(sg, IMG.splash, UDim2.new(), UDim2.fromScale(1, 1))
+		animate(splash, 256, 256, 3, 0.1)
+		caption("*Splash*")
+		sound("splash")
+		puddles[p] = true
+		task.delay(20, function() puddles[p] = nil; p:Destroy() end)
+	end)
+end
+
+function use.clock()
+	slowed = os.clock() + 12
+	caption("*Tick... tock*")
+	sound("clock")
+end
+
+function use.mallet(root)
+	local _, img = billboard(root.CFrame * CFrame.new(1, 0, -4), IMG.malletSheet, 3, 3, 0.6)
+	animate(img, 32, 32, 5, 0.1)
+	sound("mallet")
+	if nearFoxo(root, 12) then
+		foxo.CFrame += root.CFrame.LookVector * 15
+		stun(3)
+	end
+end
+
+function use.melodica()
+	fast = true -- permanent, like the game. He loves melodicas
+	caption("*Melodica*")
+	sound("melodica")
+end
+
+function use.rng(root)
+	local pool = { "oos", "ext", "clock", "water", "melodica" }
+	use[pool[math.random(#pool)]](root)
+end
+
+local function useSelected()
+	local _, root = getChar()
+	local id = slots[selected]
+	if root and id then
+		slots[selected] = nil
+		refresh()
+		use[id](root)
+	end
+end
+
+-- ========= PICKUPS =========
+local function pickup(pos, id)
+	local p = make("Part", { Anchored = true, CanCollide = false, Transparency = 1, Size = Vector3.one * 3,
+		CFrame = CFrame.new(pos) }, world)
+	local bb = make("BillboardGui", { Size = UDim2.fromScale(2.5, 2.5), LightInfluence = 0 }, p)
+	if id == "comic" then
+		text(bb, UDim2.new(), UDim2.fromScale(1, 1), "COMIC", 14).TextScaled = true
+	else
+		local it = ITEMS[id]
+		image(bb, IMG.items, UDim2.new(), UDim2.fromScale(1, 1),
+			{ ImageRectSize = Vector2.new(32, 32), ImageRectOffset = Vector2.new(it.col * 32, it.row * 32) })
+	end
+	TweenService:Create(bb, TweenInfo.new(1, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+		{ StudsOffsetWorldSpace = Vector3.new(0, 0.6, 0) }):Play()
+	local click = make("ClickDetector", { MaxActivationDistance = 12, CursorIcon = asset(IMG.cursor) }, p)
+	click.MouseClick:Connect(function()
+		if id == "comic" then
+			comics += 1
+			if comics == TOTAL_COMICS then caption("All comics! You win!") end
+		else
+			local free
+			for i = 1, 5 do
+				if not slots[i] then free = i break end
+			end
+			local target = free or selected
+			local old = slots[target]
+			slots[target] = id
+			if old then pickup(p.Position, old) end -- swap
+		end
+		sound("grab")
+		p:Destroy()
+		refresh()
+	end)
+end
+
+local function newRound(root)
+	world:ClearAllChildren()
+	foxo, foxoImg = billboard(CFrame.new(), IMG.foxo, 6, 8.5)
+	foxoImg.ImageRectSize = Vector2.new(140, 200)
+	slots, puddles, lure = {}, {}, nil
+	comics, hp, stamina, fast, stunned, slowed = 0, 100, 100, false, os.clock() + 8, 0
+	spawnFoxo(root)
+	local list = { "oos", "ext", "fire", "water", "clock", "rng", "mallet", "melodica" }
+	for i = 1, 16 do
+		local a = i / 16 * math.pi * 2
+		local r = i % 2 == 0 and 40 or 25
+		local pos = root.Position + Vector3.new(math.cos(a) * r, 0, math.sin(a) * r)
+		pickup(floorAt(pos) + Vector3.new(0, 2, 0), i % 2 == 0 and "comic" or list[(i + 1) // 2])
+	end
+	refresh()
+end
+
+-- ========= MUSIC PLAYER =========
+local mp = image(gui, IMG.media, UDim2.new(0.5, -128, 0.5, -128), UDim2.fromOffset(256, 256), { Visible = false })
+local viz = image(mp, IMG.viz, UDim2.fromOffset(38, 40), UDim2.fromOffset(140, 102),
+	{ ImageRectSize = Vector2.new(140, 102) })
+local title = text(mp, UDim2.fromOffset(32, 28), UDim2.fromOffset(152, 20), "", 16)
+local music = make("Sound", { Looped = true }, gui)
+local track = 1
+local function load(i, play)
+	track = (i - 1) % #SONGS + 1
+	music:Stop()
+	music.SoundId = asset(SONGS[track].id)
+	title.Text = SONGS[track].name .. (music.SoundId == "" and " (failed)" or "")
+	if play then music:Play() end
+end
+load(1)
+local function mediaButton(x, col, fn)
+	local b = make("ImageButton", { BackgroundTransparency = 1, Position = UDim2.fromOffset(x - 20, 178),
+		Size = UDim2.fromOffset(40, 40), Image = asset(IMG.buttons), ImageRectSize = Vector2.new(40, 40),
+		ImageRectOffset = Vector2.new(col * 40, 1) }, mp)
+	b.Activated:Connect(fn)
+end
+mediaButton(38, 0, function() load(track - 1, true) end)
+mediaButton(80, 1, function() music:Pause() end)
+mediaButton(122, 2, function()
+	if music.IsPaused and music.TimePosition > 0 then music:Resume() else music:Play() end
+end)
+mediaButton(163, 3, function() music:Stop() end)
+mediaButton(205, 4, function() load(track + 1, true) end)
+local close = make("ImageButton", { BackgroundTransparency = 1, Position = UDim2.fromOffset(193, 34),
+	Size = UDim2.fromOffset(30, 30), Image = asset(IMG.buttons), ImageRectOffset = Vector2.new(2, 83),
+	ImageRectSize = Vector2.new(30, 30) }, mp)
+close.Activated:Connect(function() mp.Visible = false end)
+local function toggleMusic() mp.Visible = not mp.Visible end
+button(gui, UDim2.new(1, -82, 0, 162), UDim2.fromOffset(70, 30), "MUSIC", toggleMusic)
+
+-- ========= CONTROLS =========
+if UIS.TouchEnabled then
+	local runBtn
+	runBtn = button(gui, UDim2.new(1, -170, 1, -190), UDim2.fromOffset(64, 64), "RUN", function()
+		running = not running
+		runBtn.Text = running and "RUN ON" or "RUN"
+	end)
+	button(gui, UDim2.new(1, -95, 1, -190), UDim2.fromOffset(64, 64), "USE", useSelected)
+	local lb = button(gui, UDim2.new(1, -245, 1, -110), UDim2.fromOffset(64, 64), "LOOK", function() end)
+	lb.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch then looking = true end end)
+	lb.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch then looking = false end end)
+end
+
+local keys = { [Enum.KeyCode.One] = 1, [Enum.KeyCode.Two] = 2, [Enum.KeyCode.Three] = 3,
+	[Enum.KeyCode.Four] = 4, [Enum.KeyCode.Five] = 5 }
+local rightDown = 0
+UIS.InputBegan:Connect(function(input, processed)
+	if input.UserInputType == Enum.UserInputType.MouseButton2 then rightDown = os.clock() end
+	if processed then return end
+	if keys[input.KeyCode] then selected = keys[input.KeyCode]; refresh()
+	elseif input.KeyCode == Enum.KeyCode.E then useSelected()
+	elseif input.KeyCode == Enum.KeyCode.M then toggleMusic()
+	elseif input.KeyCode == Enum.KeyCode.Q then looking = true
+	elseif input.KeyCode == Enum.KeyCode.LeftShift then running = true end
+end)
+UIS.InputEnded:Connect(function(input)
+	if input.KeyCode == Enum.KeyCode.Q then looking = false
+	elseif input.KeyCode == Enum.KeyCode.LeftShift then running = false
+	elseif input.UserInputType == Enum.UserInputType.MouseButton2 and os.clock() - rightDown < 0.2 then useSelected() end
+end)
+UIS.InputChanged:Connect(function(input, processed)
+	if not processed and input.UserInputType == Enum.UserInputType.MouseWheel then
+		selected = (selected - 1 - math.sign(input.Position.Z)) % 5 + 1
+		refresh()
+	end
+end)
+
+-- ========= LOOP =========
+RunService:BindToRenderStep("FoxoLook", Enum.RenderPriority.Camera.Value + 1, function()
+	if looking then
+		camera.CFrame *= CFrame.Angles(0, math.pi, 0)
+	end
+end)
+
+RunService.Heartbeat:Connect(function(dt)
+	viz.ImageRectOffset = music.IsPlaying
+		and Vector2.new(math.floor(os.clock() * 10) % 4 * 140, math.clamp(math.floor(music.PlaybackLoudness / 120), 0, 3) * 102)
+		or Vector2.zero
+	local hum, root = getChar()
+	if not hum then return end
+	local moving = hum.MoveDirection.Magnitude > 0
+	local sprint = running and moving and stamina > 0
+	if sprint then
+		stamina = math.max(0, stamina - 20 * dt)
+	elseif not moving and stamina < 100 then
+		stamina = math.min(100, stamina + 15 * dt)
+	end
+	hum.WalkSpeed = sprint and 26 or 16
+	setStamina(stamina / 100)
+
+	if comics < TOTAL_COMICS and os.clock() > stunned and os.clock() - lastHit > 2
+		and (foxo.Position - root.Position).Magnitude < 5 then
+		lastHit, hp = os.clock(), hp - 35
+		caption("Ouch!")
+		if hp <= 0 then
+			caption("Foxo caught you! Try again")
+			spawnFoxo(root)
+			newRound(root)
+		end
+	elseif os.clock() - lastHit > 6 then
+		hp = math.min(100, hp + 5 * dt)
+	end
+	local health = math.min(hp / 100, hum.Health / hum.MaxHealth)
+	hpHolder.Visible = health < 1
+	setHp(health)
+end)
+
+local function start(char)
+	local root = char:WaitForChild("HumanoidRootPart")
+	task.wait(1)
+	player.CameraMode = Enum.CameraMode.LockFirstPerson
+	pcall(function()
+		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)
+		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
+	end)
+	newRound(root)
+end
+player.CharacterAdded:Connect(start)
+if player.Character then task.spawn(start, player.Character) end
