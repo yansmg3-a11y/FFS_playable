@@ -45,7 +45,9 @@ local IMG = {
 	spark = "Particle_ExplosionSparkSheet.png",
 }
 local SFX = { splash = "sfx_WaterSplash.wav", slap = "Foxo_Slap.wav", spray = "", scream = "Foxo_Scream.wav",
-	teleport = "sfx_Teleport.wav", fail = "sfx_TeleportFail.wav", loud = "Foxo_Loud.wav", revGrab = "Rev_RAA_0.wav", revWarn = "Rev_Liberty_0.wav", grab = "",
+	teleport = "sfx_Teleport.wav", fail = "sfx_TeleportFail.wav", loud = "Foxo_Loud.wav", niceHey0 = "Nice_Hey0.wav", niceHey2 = "Nice_Hey2.wav", niceWin = "Nice_Win0.wav", niceClick = "Nice_ClickOn.wav",
+	niceAngry = "Nice_Angry3.wav", niceScream0 = "Nice_Scream0.wav", niceScream1 = "Nice_Scream1.wav",
+	revGrab = "Rev_RAA_0.wav", revWarn = "Rev_Liberty_0.wav", grab = "",
 	mallet = "", clock = "", melodica = "" }
 local SONGS = {
 	{ name = "Trail Intro", id = "trailIntro.wav" },
@@ -424,6 +426,7 @@ local foxo, foxoImg = billboard(CFrame.new(), IMG.foxo, 6, 8.5)
 foxoImg.ImageRectSize = Vector2.new(140, 200)
 local stunned, slowed, fast = 0, 0, false
 local lure, puddles = nil, {}
+local noise = {} -- a loud sound Foxo goes to: noise.pos, noise.untilTime
 local path = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 6, AgentCanJump = false })
 
 local function wet(pos)
@@ -606,12 +609,19 @@ task.spawn(function()
 		end
 		if lure and not lure.Parent then lure = nil end
 		local goal = lure and lure.Position or root.Position
+		if noise.pos then
+			if os.clock() > noise.untilTime or (noise.pos - foxo.Position).Magnitude < 8 then
+				noise.pos = nil
+			else
+				goal = noise.pos
+			end
+		end
 		if (goal - foxo.Position).Magnitude < 6 and lure then
 			task.wait(10) -- putting the fire out
 			if lure then lure:Destroy() lure = nil end
 			continue
 		end
-		if not lure and (goal - foxo.Position).Magnitude > 50 and math.random() < 0.08 then
+		if not lure and not noise.pos and (goal - foxo.Position).Magnitude > 50 and math.random() < 0.08 then
 			teleport(root)
 			continue
 		end
@@ -894,6 +904,8 @@ end
 -- ========= REV (Power of Friendship) =========
 -- walks around. Break a rule where he can see it and he runs off with you
 local REV_SCALE = 7.6 / 237 -- studs per picture pixel
+local REV_SIGHT = 150 -- how far away he can see you, in studs
+local REV_SPEED = 60 -- how fast he runs at you (your sprint is 26)
 local REV = { -- file, cell width, cell height, where the feet are inside a cell
 	stand = { "RevStand.png", 240, 260, 253 },
 	lecture = { "RevEnd.png", 240, 260, 253 },
@@ -930,7 +942,7 @@ local function startRev(root, id)
 
 	local function sees(target)
 		local offset = target.Position - (here + up * 5)
-		if offset.Magnitude > 45 then return false end
+		if offset.Magnitude > REV_SIGHT then return false end
 		local flat = offset * Vector3.new(1, 0, 1)
 		if flat.Magnitude > 8 and facing:Dot(flat.Unit) < -0.2 then return false end -- behind his back
 		local ignore = { world }
@@ -1022,6 +1034,7 @@ local function startRev(root, id)
 	task.spawn(function()
 		local points, done, nextPath = nil, 0, 0
 		local ranFor, rest = 0, 0
+		local chasing, chasePath, chaseDone, nextChase, giveUp = nil, nil, 0, 0, 0
 		while id == roundId and body.Parent do
 			local dt = RunService.RenderStepped:Wait()
 			if dead then continue end
@@ -1029,9 +1042,42 @@ local function startRev(root, id)
 			local hum = getChar()
 			local sprinting = running and hum and hum.MoveDirection.Magnitude > 0
 			ranFor = sprinting and ranFor + dt or 0
-			if os.clock() > rest and (ranFor > 0.6 or os.clock() - naughtyAt < 1) and sees(root) then
-				grab(ranFor > 0.6 and "No running!" or "No causing trouble!")
-				ranFor, rest, points, naughtyAt = 0, os.clock() + 8, nil, -10
+			if not chasing and os.clock() > rest and (ranFor > 0.6 or os.clock() - naughtyAt < 1) and sees(root) then
+				chasing = ranFor > 0.6 and "No running!" or "No causing trouble!"
+				chasePath, nextChase, giveUp = nil, 0, os.clock() + 10
+				caption("Rev: Hey! Stop right there!", function() return here end)
+				sound("revWarn")
+			end
+
+			-- sprint at the player, then grab them
+			if chasing then
+				local offset = (root.Position - here) * Vector3.new(1, 0, 1)
+				if offset.Magnitude < 5 then
+					grab(chasing)
+					chasing, points = nil, nil
+					ranFor, rest, naughtyAt = 0, os.clock() + 8, -10
+				elseif os.clock() > giveUp then -- could not reach you
+					chasing, points, rest = nil, nil, os.clock() + 4
+					naughtyAt = -10
+				else
+					if not chasePath or os.clock() > nextChase then
+						nextChase = os.clock() + 0.25
+						chasePath, chaseDone = pointsTo(route, here, root.Position), 0
+					end
+					chaseDone += REV_SPEED * dt
+					local spot = along(chasePath, chaseDone)
+					local move = (spot - here) * Vector3.new(1, 0, 1)
+					if move.Magnitude > 0.05 then
+						facing = move.Unit
+						here = ground(spot, 3) or here
+					end
+					local view = side()
+					if view == 0 then
+						show("main", math.floor(os.clock() * 16) % 5)
+					else
+						show("stand", view)
+					end
+				end
 				continue
 			end
 
@@ -1060,6 +1106,152 @@ local function startRev(root, id)
 		if carried then
 			carried = false
 			camera.CameraType = Enum.CameraType.Custom
+		end
+	end)
+end
+
+-- ========= NICEC00LKID =========
+-- wanders around. If he spots you he runs over and quizzes you on shapes
+local function startNice(root, id)
+	local SCALE = 6.5 / 220 -- studs per picture pixel
+	local SIGHT, SPEED, TRIES, SECONDS = 70, 34, 3, 5
+	local SHAPES = { { "CIRCLE", "●" }, { "SQUARE", "■" }, { "TRIANGLE", "▲" }, { "STAR", "★" } }
+	local up = Vector3.new(0, 1, 0)
+	local floor = ground(root.Position, 0) or floorAt(root.Position)
+	local here = ground(floor - root.CFrame.LookVector * 45, 3) or floor
+	local body, img = billboard(CFrame.new(here), "Nice_MainSheet_roblox.png", 200 * SCALE, 256 * SCALE)
+	local route = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 6, AgentCanJump = false })
+
+	local function show(file, cell)
+		img.Image = asset(file)
+		img.ImageRectSize = Vector2.new(200, 256)
+		local columns = file == "Nice_OutcomeSheet.png" and 4 or 5
+		img.ImageRectOffset = Vector2.new(cell % columns * 200, cell // columns * 256)
+		body.CFrame = CFrame.new(here + up * 125 * SCALE)
+	end
+	local function main(cell) show("Nice_MainSheet_roblox.png", cell) end
+	local function alive() return id == roundId and body.Parent and not dead end
+	local function spot() return here end
+
+	local points, index = nil, 2
+	local function move(distance) -- true while there is path left
+		while points and index <= #points and distance > 0 do
+			local d = (points[index] - here) * Vector3.new(1, 0, 1)
+			local step = math.min(distance, d.Magnitude)
+			if step > 0 then here = ground(here + d.Unit * step, 3) or here end
+			distance -= step
+			if step >= d.Magnitude - 0.01 then index += 1 end
+		end
+		return points ~= nil and index <= #points
+	end
+
+	local function sees()
+		local offset = root.Position - (here + up * 4)
+		if offset.Magnitude > SIGHT then return false end
+		local p = RaycastParams.new()
+		p.FilterDescendantsInstances = { world, player.Character }
+		p.RespectCanCollide = true
+		return workspace:Raycast(here + up * 4, offset, p) == nil
+	end
+
+	local function quiz()
+		main(6)
+		sound("niceHey" .. (math.random() < 0.5 and "0" or "2"))
+		caption("Nicec00lkid: Hey!", spot)
+		task.wait(1)
+		if not alive() then return end
+
+		local panel = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.66),
+			Size = UDim2.fromOffset(300, 130), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.3 }, gui)
+		local prompt = text(panel, UDim2.fromOffset(0, 4), UDim2.fromOffset(300, 30), "", 20)
+		local timer = make("Frame", { Position = UDim2.fromOffset(10, 118), BorderSizePixel = 0,
+			BackgroundColor3 = Color3.fromRGB(255, 40, 40) }, panel)
+		local answer
+		for i, shape in SHAPES do
+			-- Modal frees the mouse in first person
+			local b = make("TextButton", { Position = UDim2.fromOffset(12 + (i - 1) * 72, 40), Modal = true,
+				Size = UDim2.fromOffset(62, 70), Text = shape[2], TextSize = 46, Font = Enum.Font.SourceSansBold,
+				TextColor3 = Color3.new(1, 1, 1), BackgroundColor3 = Color3.fromRGB(190, 20, 20) }, panel)
+			b.Activated:Connect(function() answer = i end)
+			if UIS.GamepadEnabled and i == 1 then game:GetService("GuiService").SelectedObject = b end
+		end
+
+		local won = false
+		for try = 1, TRIES do
+			local want = math.random(#SHAPES)
+			answer = nil
+			prompt.Text = "Click on the " .. SHAPES[want][1] .. "!"
+			sound("niceClick")
+			local ending = os.clock() + SECONDS
+			while alive() and not answer and os.clock() < ending do
+				local left = math.max(0, ending - os.clock()) / SECONDS
+				timer.Size = UDim2.fromOffset(280 * left, 6)
+				if try == 1 then main(4 + math.floor(os.clock() * 2) % 2) end
+				task.wait()
+			end
+			if not alive() then break end
+			if answer == want then
+				won = true
+				break
+			end
+			-- wrong or too slow: a bit angrier each time
+			show("Nice_OutcomeSheet.png", math.min(3, try))
+			prompt.Text = answer and "Wrong!" or "Too slow!"
+			sound("niceAngry")
+			task.wait(2)
+		end
+		panel:Destroy()
+		if not alive() then return end
+
+		if won then
+			caption("Nicec00lkid: Yay!", spot)
+			sound("niceWin")
+			for cell = 0, 17 do
+				show("Nice_YaySheet_roblox.png", cell)
+				task.wait(0.1)
+			end
+			task.wait(1)
+		else
+			main(11)
+			sound("niceScream" .. math.random(0, 1))
+			caption("*SCREAMING*", spot)
+			noise.pos, noise.untilTime = here + up * 4, os.clock() + 20 -- Foxo heard that
+			stunned = 0
+			task.wait(5)
+		end
+	end
+
+	task.spawn(function()
+		local rest, nextPath = os.clock() + 8, 0
+		while id == roundId and body.Parent do
+			local dt = RunService.RenderStepped:Wait()
+			if dead then continue end
+			if os.clock() > rest and not carried and sees() then
+				local giveUp = os.clock() + 8
+				nextPath = 0
+				while alive() and os.clock() < giveUp and ((root.Position - here) * Vector3.new(1, 0, 1)).Magnitude > 7 do
+					if os.clock() > nextPath then
+						nextPath = os.clock() + 0.3
+						points, index = pointsTo(route, here, root.Position), 2
+					end
+					move(SPEED * RunService.RenderStepped:Wait())
+					main(({ 1, 2, 3, 2 })[math.floor(os.clock() * 12) % 4 + 1])
+				end
+				if alive() and ((root.Position - here) * Vector3.new(1, 0, 1)).Magnitude <= 9 then quiz() end
+				rest, points = os.clock() + 30, nil
+				continue
+			end
+			if move(7 * dt) then
+				main(({ 1, 2, 3, 2 })[math.floor(os.clock() * 6) % 4 + 1])
+			else
+				main(0)
+				if os.clock() > nextPath then
+					nextPath = os.clock() + 2
+					local a = math.random() * math.pi * 2
+					local goal = ground(here + Vector3.new(math.cos(a), 0, math.sin(a)) * math.random(30, 60), 6)
+					if goal then points, index = pointsTo(route, here, goal), 2 end
+				end
+			end
 		end
 	end)
 end
@@ -1099,6 +1291,9 @@ local function newRound(root)
 		carried, naughtyAt = false, -10
 		startRev(root, id)
 	end
+
+	noise.pos = nil
+	if mode == "friends" then startNice(root, id) end
 
 	if mode == "clones" then
 		for i = 1, 7 do addClone(around(i, 7, 55), id) end
