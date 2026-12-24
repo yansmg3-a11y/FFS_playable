@@ -118,7 +118,8 @@ local stamina, hp, comics = 100, 100, 0
 local running, looking = false, false
 local lastHit = 0
 local foxoOn = true
-local dead = false
+local dead = true -- nothing happens until a mode is picked
+local eyeOffset = Vector3.zero
 local DAMAGE = 999 -- one catch is a jumpscare
 local mode, goalComics, roundId = "normal", TOTAL_COMICS, 0
 local clones = {} -- extra Foxos for Clone Chaos
@@ -744,15 +745,18 @@ local function useSelected()
 end
 
 -- ========= PICKUPS =========
-local play -- defined after the book menu
+local play, lobby -- defined after the book menu
+local paused, menuClose = false, nil
+local bookButton
 local foxoButton
 
 -- leave the round and open the book again
 local function finish(message, id)
 	caption(message)
 	task.delay(3, function()
+		while paused do task.wait(0.2) end
 		local _, root = getChar()
-		if id == roundId and root and not dead then play(root) end
+		if id == roundId and root and not dead then lobby(root) end
 	end)
 end
 
@@ -823,14 +827,16 @@ local function tutorial(id)
 		end
 		hint.Text = "Great! In a real game, don't let Foxo catch you."
 		task.wait(4)
+		while paused do task.wait(0.2) end
 		local _, root = getChar()
-		if id == roundId and root then play(root) end
+		if id == roundId and root then lobby(root) end
 	end)
 end
 
 local function newRound(root)
 	roundId += 1
 	local id = roundId
+	foxoButton.Visible = true
 	world:ClearAllChildren()
 	foxo, foxoImg = billboard(CFrame.new(), IMG.foxo, 6, 8.5)
 	foxoImg.ImageRectSize = Vector2.new(140, 200)
@@ -867,9 +873,11 @@ local function newRound(root)
 		task.spawn(function()
 			while survive > 0 do
 				task.wait(1)
-				if id ~= roundId or dead then return end
-				survive -= 1
-				refresh()
+				if id ~= roundId then return end
+				if not dead then
+					survive -= 1
+					refresh()
+				end
 			end
 			goalComics = 0 -- stops the Foxos
 			finish("You survived! You win!", id)
@@ -973,8 +981,18 @@ local function showMenu()
 	local showCredits
 	local function showModes()
 		local c = fresh()
-		words(c, 270, 56, 195, 30, "Pick a mode!", 22)
-		local about = words(c, 274, 96, 186, 150, "", 18)
+		words(c, 268, 56, 146, 30, "Pick a mode!", 20)
+		local shut = button(c, UDim2.fromOffset(418, 54), UDim2.fromOffset(46, 26), "X", function()
+			if menuClose then menuClose() end
+		end)
+		shut.ZIndex = 3
+		if mode ~= "lobby" then -- stop the mode that is running
+			local off = button(c, UDim2.fromOffset(274, 240), UDim2.fromOffset(100, 28), "TURN OFF", function()
+				if not busy then chosen = "off" end
+			end)
+			off.ZIndex, off.TextSize = 3, 13
+		end
+		local about = words(c, 274, 94, 186, 142, "", 17)
 		local playButton = picture(c, 350, 268, 104, 37, "BookArrowSheet.png", 0, 21, 78, 28)
 		playButton.ImageTransparency = 0.6
 		local picked
@@ -1053,6 +1071,9 @@ local function showMenu()
 			end)
 	end
 
+	menuClose = function()
+		if not busy then chosen = "close" end
+	end
 	busy = true
 	animateBook("Blue", true)
 	busy = false
@@ -1060,7 +1081,7 @@ local function showMenu()
 
 	while not chosen and menu == screenGui and screenGui.Parent do task.wait() end
 	if menu ~= screenGui then return false end
-	mode = chosen or "normal"
+	menuClose = nil
 	fresh()
 	animateBook("Blue", false)
 	local cover = dither(screenGui, Color3.new(0, 0, 0), 5)
@@ -1071,23 +1092,67 @@ local function showMenu()
 		screenGui:Destroy()
 		if menu == screenGui then menu = nil end
 	end)
-	return menu == screenGui
+	return chosen
 end
 
+-- pauses the game while the book is open
 function play(root)
-	dead, running, looking = true, false, false
-	roundId += 1
-	world:ClearAllChildren()
-	clones, hint.Text = {}, ""
+	paused, dead, running, looking = true, true, false, false
 	root.Anchored = true
 	gui.Enabled = false
 	player.CameraMode = Enum.CameraMode.Classic
-	if not showMenu() or not root.Parent then return end
+	local choice = showMenu()
+	if not choice or not root.Parent then return end
+	paused = false
+	if choice == "off" then
+		lobby(root)
+		return
+	end
 	root.Anchored = false
 	gui.Enabled = true
 	player.CameraMode = Enum.CameraMode.LockFirstPerson
-	newRound(root)
+	local hum = root.Parent:FindFirstChildOfClass("Humanoid")
+	if hum then hum.CameraOffset = eyeOffset end
+	if choice == "close" then
+		dead = false -- carry on where you left off
+	else
+		mode = choice
+		newRound(root)
+	end
 end
+
+local function openBook()
+	local _, root = getChar()
+	if root and not dead then play(root) end
+end
+
+-- same HUD and controls as the game, but no Foxo, items or comics
+function lobby(root)
+	roundId += 1
+	world:ClearAllChildren()
+	mode, clones, hint.Text = "lobby", {}, ""
+	slots, puddles, lure = {}, {}, nil
+	comics, hp, stamina, fast, stunned, slowed = 0, 100, 100, false, 0, 0
+	foxoOn, spawning, running, looking = false, false, false, false
+	if menu then menu:Destroy() menu = nil end
+	paused, menuClose = false, nil
+	root.Anchored = false
+	player.CameraMode = Enum.CameraMode.LockFirstPerson
+	local hum = root.Parent:FindFirstChildOfClass("Humanoid")
+	if hum then hum.CameraOffset = eyeOffset end
+	foxoButton.Visible = false
+	gui.Enabled = true
+	refresh()
+	dead = false
+end
+
+-- always there. On PC the mouse is locked, so B opens and closes the book too
+bookButton = button(gui, UDim2.new(0.5, -50, 0, 48), UDim2.fromOffset(100, 28),
+	UIS.KeyboardEnabled and "BOOK (B)" or "BOOK", openBook)
+UIS.InputBegan:Connect(function(input, processed)
+	if processed or input.KeyCode ~= Enum.KeyCode.B then return end
+	if menuClose then menuClose() else openBook() end
+end)
 
 -- ========= MUSIC PLAYER =========
 local mp = image(gui, IMG.media, UDim2.new(0.5, -128, 0.5, -128), UDim2.fromOffset(256, 256), { Visible = false })
@@ -1127,7 +1192,7 @@ button(gui, UDim2.new(0.5, -85, 0, 12), UDim2.fromOffset(70, 30), "MUSIC", toggl
 -- ========= FOXO TOGGLE =========
 local function toggleFoxo()
 	local _, root = getChar()
-	if not root or dead or mode == "tutorial" then return end
+	if not root or dead or mode == "tutorial" or mode == "lobby" then return end
 	foxoOn = not foxoOn
 	if foxoOn then
 		spawnFoxo(root)
@@ -1269,10 +1334,10 @@ local function start(char)
 		-- eyes about halfway up Foxo, like the gameplay video
 		local floorY = floorAt(root.Position).Y
 		local eyeNow = root.Position.Y - floorY + 1.5
-		hum.CameraOffset = Vector3.new(0, math.clamp(3.8 - eyeNow, -2.5, 0), 0)
+		eyeOffset = Vector3.new(0, math.clamp(3.8 - eyeNow, -2.5, 0), 0)
 	end
 	camera.FieldOfView = 65
-	play(root)
+	lobby(root)
 end
 player.CharacterAdded:Connect(start)
 if player.Character then task.spawn(start, player.Character) end
