@@ -1,6 +1,14 @@
 -- Fan-made Foxo's Fun Schoolhouse style game. LocalScript in StarterPlayer > StarterPlayerScripts
 -- PC: WASD, Shift run, 1-5/scroll pick slot, click item to grab, E or right-click use, Q look back, M music, F spawn/remove Foxo
 -- Mobile: normal thumbstick and jump, tap items to grab, tap slots, RUN / USE / LOOK / MUSIC buttons
+-- run only once: a second copy would break the first one
+local env = getgenv and getgenv() or shared
+if env.FoxoSchoolhouseLoaded then
+	warn("Foxo's Schoolhouse is already loaded. Rejoin to load it again.")
+	return
+end
+env.FoxoSchoolhouseLoaded = true
+
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
@@ -33,9 +41,11 @@ local IMG = {
 	buttons = "Permis_MediaPlayer_ButtonSheet.png",
 	viz = "Permis_MediaPlayer_Viz0Sheet.png",
 	fail = "Foxo_TeleportFailSheet_roblox.png",
+	drop = "Foxo_DeploymentToWarSheet_roblox.png",
+	spark = "Particle_ExplosionSparkSheet.png",
 }
 local SFX = { splash = "sfx_WaterSplash.wav", slap = "Foxo_Slap.wav", spray = "", scream = "Foxo_Scream.wav",
-	teleport = "sfx_Teleport.wav", failVoice = "Foxo_TeleportFail.wav", fail = "sfx_TeleportFail.wav", loud = "Foxo_Loud.wav", grab = "",
+	teleport = "sfx_Teleport.wav", fail = "sfx_TeleportFail.wav", loud = "Foxo_Loud.wav", grab = "",
 	mallet = "", clock = "", melodica = "" }
 local SONGS = {
 	{ name = "Trail Intro", id = "trailIntro.wav" },
@@ -117,6 +127,7 @@ world.Name, world.Parent = "FoxoLocal", workspace
 -- ========= UI HELPERS =========
 local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn = "FoxoHUD", false
+gui.IgnoreGuiInset = true
 gui.Parent = player:WaitForChild("PlayerGui")
 
 local function make(class, props, parent)
@@ -160,19 +171,54 @@ local captions = make("Frame", { BackgroundTransparency = 1, AnchorPoint = Vecto
 	Position = UDim2.new(0.5, 0, 0.82, 0), Size = UDim2.fromOffset(260, 150) }, gui)
 make("UIListLayout", { VerticalAlignment = Enum.VerticalAlignment.Bottom,
 	HorizontalAlignment = Enum.HorizontalAlignment.Center, Padding = UDim.new(0, 4) }, captions)
-local function caption(str)
-	local c = text(captions, UDim2.new(), UDim2.fromOffset(180, 28), str, 20)
+local heard = {} -- captions that follow a place in the world
+local function place(c, info)
+	local offset = camera.CFrame:PointToObjectSpace(info.source())
+	local angle = math.atan2(offset.X, -offset.Z) -- 0 = ahead, pi = behind
+	c.Position = UDim2.fromScale(0.5 + math.sin(angle) * 0.34, 0.5 - math.cos(angle) * 0.32)
+	info.scale.Scale = math.clamp(1.6 - offset.Magnitude / 60, 0.5, 1.5) -- close = big
+end
+
+-- source: a Vector3, or a function that returns one. Leave it out for your own sounds
+local function caption(str, source)
+	local parent = source and gui or captions
+	local c = text(parent, UDim2.new(), UDim2.fromOffset(180, 28), str, 20)
+	if str == "*SLAP*" then c.TextColor3 = Color3.fromRGB(255, 210, 40) end
 	c.BackgroundTransparency, c.BackgroundColor3 = 0.4, Color3.new(0, 0, 0)
+	if source then
+		c.AnchorPoint = Vector2.new(0.5, 0.5)
+		local point = type(source) == "function" and source or function() return source end
+		heard[c] = { source = point, scale = make("UIScale", {}, c) }
+		place(c, heard[c])
+	end
 	Debris:AddItem(c, 1.5)
 end
 
--- ========= HUD =========
-local comicText = text(gui, UDim2.fromOffset(12, 60), UDim2.fromOffset(180, 30), "", 24)
-comicText.TextXAlignment = Enum.TextXAlignment.Left
+RunService.RenderStepped:Connect(function()
+	for c, info in heard do
+		if c.Parent then place(c, info) else heard[c] = nil end
+	end
+end)
 
-local slotImg = image(gui, IMG.slots, UDim2.new(1, -210, 0, 60), UDim2.fromOffset(198, 50),
-	{ ImageRectSize = Vector2.new(198, 50) })
-local itemName = text(slotImg, UDim2.fromOffset(0, 52), UDim2.fromOffset(198, 46), "Nothing", 22)
+-- ========= HUD =========
+-- same proportions as the 480p gameplay video, scaled to any screen
+local scales = {}
+local function scaled(o) table.insert(scales, make("UIScale", {}, o)) end
+local function resize()
+	local k = math.max(0.8, camera.ViewportSize.Y / 480 * 1.3)
+	for _, u in scales do u.Scale = k end
+end
+camera:GetPropertyChangedSignal("ViewportSize"):Connect(resize)
+local comicText = text(gui, UDim2.fromOffset(6, 58), UDim2.fromOffset(180, 26), "", 22)
+scaled(comicText)
+comicText.TextXAlignment = Enum.TextXAlignment.Left
+comicText.TextColor3, comicText.TextStrokeTransparency = Color3.new(0, 0, 0), 1
+
+local slotImg = image(gui, IMG.slots, UDim2.new(1, -6, 0, 4), UDim2.fromOffset(198, 50),
+	{ ImageRectSize = Vector2.new(198, 50), AnchorPoint = Vector2.new(1, 0) })
+scaled(slotImg)
+local itemName = text(slotImg, UDim2.fromOffset(48, 50), UDim2.fromOffset(150, 50), "Nothing", 22)
+itemName.TextColor3, itemName.TextStrokeTransparency = Color3.new(0, 0, 0), 1
 itemName.TextXAlignment, itemName.TextYAlignment = Enum.TextXAlignment.Right, Enum.TextYAlignment.Top
 
 local slotIcons = {}
@@ -194,8 +240,11 @@ for i, x in { 24, 62, 99, 137, 174 } do
 end
 
 local function bar(sheet, pos)
-	local holder = image(gui, 0, pos, UDim2.fromOffset(170, 41))
-	local fill = image(holder, sheet, UDim2.fromOffset(7, 7), UDim2.fromOffset(156, 26),
+	local holder = image(gui, 0, pos, UDim2.fromOffset(170, 41), { AnchorPoint = Vector2.new(0, 1) })
+	scaled(holder)
+	image(holder, sheet, UDim2.fromOffset(7, 7), UDim2.fromOffset(156, 26), -- back: bottom strip
+		{ ImageRectOffset = Vector2.new(0, 67), ImageRectSize = Vector2.new(156, 26), ZIndex = 1 })
+	local fill = image(holder, sheet, UDim2.fromOffset(7, 7), UDim2.fromOffset(156, 26), -- fill: middle strip
 		{ ImageRectOffset = Vector2.new(0, 41), ImageRectSize = Vector2.new(156, 26), ZIndex = 2 })
 	image(holder, sheet, UDim2.new(), UDim2.fromScale(1, 1), { ImageRectSize = Vector2.new(170, 41), ZIndex = 3 })
 	return holder, function(a)
@@ -205,10 +254,13 @@ local function bar(sheet, pos)
 		fill.Visible = a > 0
 	end
 end
--- top of the left side on phones so the thumbstick does not cover it
-local barY = UIS.TouchEnabled and UDim2.fromOffset(12, 94) or UDim2.new(0, 12, 1, -56)
-local _, setStamina = bar(IMG.stamina, barY)
-local hpHolder, setHp = bar(IMG.health, barY + UDim2.fromOffset(0, UIS.TouchEnabled and 46 or -46))
+local _, setStamina = bar(IMG.stamina, UDim2.new(0, 6, 1, -6))
+local hpHolder, setHp = bar(IMG.health, UDim2.new(0, 6, 1, -70))
+resize()
+
+-- small dot in the middle of the screen
+make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+	Size = UDim2.fromOffset(3, 3), BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0 }, gui)
 
 -- ========= PLAYER =========
 local function getChar()
@@ -251,10 +303,6 @@ local stunned, slowed, fast = 0, 0, false
 local lure, puddles = nil, {}
 local path = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 6 })
 
-local function spawnFoxo(root)
-	foxo.CFrame = CFrame.new(floorAt(root.Position - root.CFrame.LookVector * 60) + Vector3.new(0, 4.25, 0))
-end
-
 local function wet(pos)
 	for p in puddles do
 		if (Vector3.new(pos.X, p.Position.Y, pos.Z) - p.Position).Magnitude < 6 then return true end
@@ -264,9 +312,13 @@ end
 
 local function frame(col, row) foxoImg.ImageRectOffset = Vector2.new(col * 140, row * 200) end
 
+local function foxoSpot() return foxo.Position end
+
 local function showFoxo()
 	foxo:FindFirstChildOfClass("BillboardGui").Enabled = foxoOn
 end
+
+local failing, spawning = false, false
 
 local function teleport(root)
 	for i = 0, 4 do
@@ -275,26 +327,80 @@ local function teleport(root)
 	end
 	if dead or not foxoOn then return end
 	if math.random() < 0.3 then -- failed teleport, he is stuck for a moment
-		stunned = os.clock() + 5
+		stunned = os.clock() + 6
+		failing = true
 		sound("fail")
-		sound("failVoice")
-		caption("*Teleport fails*")
+		caption("*Teleport fails*", foxoSpot)
 		local img = foxoImg
 		img.Image = asset(IMG.fail)
 		for i = 0, 16 do
+			img.ImageRectSize = Vector2.new(140, 200)
 			img.ImageRectOffset = Vector2.new(i % 6 * 140, i // 6 * 200)
 			task.wait(0.12)
 		end
+		-- last image reached: explode, and stay like that for a few seconds
+		if foxoOn and img.Parent then
+			for _ = 1, 8 do
+				local offset = Vector3.new(math.random(-25, 25) / 10, math.random(-25, 35) / 10, math.random(-10, 10) / 10)
+				local _, spark = billboard(foxo.CFrame + offset, IMG.spark, 3.5, 3.5, 1)
+				spark.Parent.AlwaysOnTop = true
+				task.spawn(function()
+					task.wait(math.random() * 0.3)
+					for f = 0, 7 do
+						spark.ImageRectSize = Vector2.new(64, 64)
+						spark.ImageRectOffset = Vector2.new(f % 4 * 64, f // 4 * 64)
+						task.wait(0.08)
+					end
+					spark.Visible = false
+				end)
+			end
+			caption("*BOOM*", foxoSpot)
+		end
+		task.wait(3)
 		img.Image = asset(IMG.foxo)
+		failing = false
 	else
 		local pos = floorAt(root.Position - root.CFrame.LookVector * 25)
 		if not wet(pos) then
 			foxo.CFrame = CFrame.new(pos + Vector3.new(0, 4.25, 0))
 			sound("teleport")
-			caption("*Teleport*")
+			caption("*Teleport*", foxoSpot)
 		end
 	end
 	frame(0, 0)
+end
+
+local spawnId = 0
+local function spawnFoxo(root)
+	spawnId += 1
+	local id, img, body = spawnId, foxoImg, foxo
+	spawning = true
+	local ground = floorAt(root.Position + root.CFrame.LookVector * 35) + Vector3.new(0, 4.25, 0)
+	local function show(i)
+		img.ImageRectSize = Vector2.new(140, 200)
+		img.ImageRectOffset = Vector2.new(i % 6 * 140, i // 6 * 200)
+	end
+	img.Image = asset(IMG.drop)
+	show(0)
+	body.CFrame = CFrame.new(ground + Vector3.new(0, 45, 0)) -- out of nowhere
+	task.spawn(function()
+		local fall = TweenService:Create(body, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+			{ CFrame = CFrame.new(ground) })
+		fall:Play()
+		task.wait(0.9)
+		if id ~= spawnId or not img.Parent then return end
+		caption("*Thud*", ground)
+		for i = 1, 17 do -- land, stand up, pull out the ruler
+			show(i)
+			task.wait(0.12)
+			if id ~= spawnId or not img.Parent then return end
+		end
+		task.wait(1)
+		if id ~= spawnId or not img.Parent then return end
+		img.Image = asset(IMG.foxo)
+		img.ImageRectOffset = Vector2.zero
+		spawning = false
+	end)
 end
 
 task.spawn(function()
@@ -303,7 +409,7 @@ task.spawn(function()
 		if fast then interval = 0.2 elseif os.clock() < slowed then interval = 2.5 end
 		task.wait(interval)
 		local _, root = getChar()
-		if dead or not foxoOn or not root or comics >= TOTAL_COMICS then continue end
+		if dead or spawning or not foxoOn or not root or comics >= TOTAL_COMICS then continue end
 		if os.clock() < stunned then
 			frame(math.floor(os.clock() * 4) % 2, 1)
 			continue
@@ -332,9 +438,9 @@ task.spawn(function()
 			here, left = nextPos, left - step
 			if left <= 0 then break end
 		end
-		if dead or not foxoOn or os.clock() < stunned then continue end
+		if dead or spawning or not foxoOn or os.clock() < stunned then continue end
 		TweenService:Create(foxo, TweenInfo.new(0.15), { CFrame = CFrame.new(here + Vector3.new(0, 4.25, 0)) }):Play()
-		caption("*SLAP*")
+		caption("*SLAP*", foxoSpot)
 		sound("slap")
 		for i = 0, 4 do
 			if dead then break end
@@ -364,12 +470,12 @@ local function jumpscare(hum, root)
 end
 
 -- ========= ITEM USE =========
-local function nearFoxo(root, range) return foxoOn and (foxo.Position - root.Position).Magnitude < range end
+local function nearFoxo(root, range) return foxoOn and not spawning and not failing and (foxo.Position - root.Position).Magnitude < range end
 
 local function stun(seconds)
 	stunned = os.clock() + seconds
 	frame(0, 1)
-	caption("*Loud screaming*")
+	caption("*Loud screaming*", function() return foxo.Position end)
 	sound("scream")
 end
 
@@ -406,7 +512,7 @@ function use.water(root)
 		local sg = make("SurfaceGui", { Face = Enum.NormalId.Top }, p)
 		local splash = image(sg, IMG.splash, UDim2.new(), UDim2.fromScale(1, 1))
 		animate(splash, 256, 256, 3, 0.1)
-		caption("*Splash*")
+		caption("*Splash*", pos)
 		sound("splash")
 		puddles[p] = true
 		task.delay(20, function() puddles[p] = nil; p:Destroy() end)
@@ -490,7 +596,7 @@ local function newRound(root)
 	foxo, foxoImg = billboard(CFrame.new(), IMG.foxo, 6, 8.5)
 	foxoImg.ImageRectSize = Vector2.new(140, 200)
 	slots, puddles, lure = {}, {}, nil
-	comics, hp, stamina, fast, stunned, slowed = 0, 100, 100, false, os.clock() + 8, 0
+	comics, hp, stamina, fast, stunned, slowed = 0, 100, 100, false, 0, 0
 	spawnFoxo(root)
 	dead = false
 	showFoxo()
@@ -537,7 +643,7 @@ local close = make("ImageButton", { BackgroundTransparency = 1, Position = UDim2
 	ImageRectSize = Vector2.new(30, 30) }, mp)
 close.Activated:Connect(function() mp.Visible = false end)
 local function toggleMusic() mp.Visible = not mp.Visible end
-button(gui, UDim2.new(1, -190, 0, 12), UDim2.fromOffset(70, 30), "MUSIC", toggleMusic)
+button(gui, UDim2.new(0.5, -85, 0, 12), UDim2.fromOffset(70, 30), "MUSIC", toggleMusic)
 
 -- ========= FOXO TOGGLE =========
 local foxoButton
@@ -547,13 +653,11 @@ local function toggleFoxo()
 	foxoOn = not foxoOn
 	if foxoOn then
 		spawnFoxo(root)
-		stunned = os.clock() + 3 -- head start
-		frame(0, 0)
 	end
 	showFoxo()
 	foxoButton.Text = foxoOn and "FOXO: ON" or "FOXO: OFF"
 end
-foxoButton = button(gui, UDim2.new(1, -112, 0, 12), UDim2.fromOffset(100, 30), "FOXO: ON", toggleFoxo)
+foxoButton = button(gui, UDim2.new(0.5, -5, 0, 12), UDim2.fromOffset(100, 30), "FOXO: ON", toggleFoxo)
 
 -- ========= CONTROLS =========
 if UIS.TouchEnabled then
@@ -622,7 +726,7 @@ RunService.Heartbeat:Connect(function(dt)
 	hum.WalkSpeed = sprint and 26 or 16
 	setStamina(stamina / 100)
 
-	if foxoOn and comics < TOTAL_COMICS and os.clock() > stunned and os.clock() - lastHit > 2
+	if foxoOn and not spawning and comics < TOTAL_COMICS and os.clock() > stunned and os.clock() - lastHit > 2
 		and (foxo.Position - root.Position).Magnitude < 5 then
 		lastHit, hp = os.clock(), hp - DAMAGE
 		caption("Ouch!")
@@ -650,6 +754,14 @@ local function start(char)
 		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)
 		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
 	end)
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		-- eyes about halfway up Foxo, like the gameplay video
+		local floorY = floorAt(root.Position).Y
+		local eyeNow = root.Position.Y - floorY + 1.5
+		hum.CameraOffset = Vector3.new(0, math.clamp(3.8 - eyeNow, -2.5, 0), 0)
+	end
+	camera.FieldOfView = 65
 	newRound(root)
 end
 player.CharacterAdded:Connect(start)
