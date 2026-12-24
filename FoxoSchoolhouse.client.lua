@@ -53,8 +53,11 @@ local function asset(v)
 	local ok, result = pcall(function()
 		assert(writefile and isfile and getcustomasset, "this environment cannot load files from a URL")
 		if makefolder and not isfolder("FoxoAssets") then makefolder("FoxoAssets") end
-		local path = FOLDER .. v
-		if not isfile(path) then writefile(path, game:HttpGet(BASE .. v)) end
+		local ext = string.lower(string.match(v, "%.(%w+)$") or "")
+		local sub = (ext == "wav" or ext == "mp3" or ext == "ogg") and "sounds/" or "textures/"
+		if makefolder and not isfolder(FOLDER .. sub) then makefolder(FOLDER .. sub) end
+		local path = FOLDER .. sub .. v
+		if not isfile(path) then writefile(path, game:HttpGet(BASE .. sub .. v)) end
 		return getcustomasset(path)
 	end)
 	if not ok then
@@ -63,6 +66,20 @@ local function asset(v)
 	end
 	cache[v] = result
 	return result
+end
+
+-- ========= COOPER FONT =========
+local cooper
+do
+	local ttf = asset("CooperBlack.ttf")
+	if ttf ~= "" then
+		local ok, result = pcall(function()
+			local family = { name = "FoxoCooper", faces = { { name = "Regular", weight = 400, style = "normal", assetId = ttf } } }
+			writefile(FOLDER .. "cooper.json", game:GetService("HttpService"):JSONEncode(family))
+			return Font.new(getcustomasset(FOLDER .. "cooper.json"))
+		end)
+		if ok then cooper = result else warn("Font failed: " .. tostring(result)) end
+	end
 end
 
 -- item data: col,row = position on ItemSheet
@@ -103,15 +120,18 @@ local function image(parent, id, pos, size, props)
 	return o
 end
 local function text(parent, pos, size, str, ts)
-	return make("TextLabel", { BackgroundTransparency = 1, Position = pos, Size = size, Text = str,
+	local label = make("TextLabel", { BackgroundTransparency = 1, Position = pos, Size = size, Text = str,
 		Font = Enum.Font.Bodoni, TextSize = ts, TextColor3 = Color3.new(1, 1, 1), TextStrokeTransparency = 0,
 		TextWrapped = true }, parent)
+	if cooper then label.FontFace = cooper end
+	return label
 end
 local function button(parent, pos, size, str, fn)
 	local b = make("TextButton", { Position = pos, Size = size, Text = str, TextSize = 16,
 		Font = Enum.Font.FredokaOne, BackgroundColor3 = Color3.fromRGB(255, 150, 0),
 		TextColor3 = Color3.new(1, 1, 1) }, parent)
 	make("UICorner", { CornerRadius = UDim.new(0.3, 0) }, b)
+	if cooper then b.FontFace = cooper end
 	b.Activated:Connect(fn)
 	return b
 end
