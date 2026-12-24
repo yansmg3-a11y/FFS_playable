@@ -1,5 +1,5 @@
 -- Fan-made Foxo's Fun Schoolhouse style game. LocalScript in StarterPlayer > StarterPlayerScripts
--- PC: WASD, Shift run, 1-5/scroll pick slot, click item to grab, E or right-click use, Q look back, M music
+-- PC: WASD, Shift run, 1-5/scroll pick slot, click item to grab, E or right-click use, Q look back, M music, F spawn/remove Foxo
 -- Mobile: normal thumbstick and jump, tap items to grab, tap slots, RUN / USE / LOOK / MUSIC buttons
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -15,7 +15,7 @@ local camera = workspace.CurrentCamera
 
 -- ========= GITHUB SETTINGS =========
 -- Change YOURNAME and YOURREPO. The repo must be public.
-local BASE = "https://raw.githubusercontent.com/YOURNAME/YOURREPO/main/FoxoAssets/"
+local BASE = "https://raw.githubusercontent.com/YOURNAME/YOURREPO/main/"
 local FOLDER = "FoxoAssets/" -- downloaded copies are saved here
 -- Each value is a file name in the GitHub folder, or a Roblox asset ID number (for Studio)
 local IMG = {
@@ -32,8 +32,10 @@ local IMG = {
 	media = "Permis_MediaPlayer_Main.png",
 	buttons = "Permis_MediaPlayer_ButtonSheet.png",
 	viz = "Permis_MediaPlayer_Viz0Sheet.png",
+	fail = "Foxo_TeleportFailSheet_roblox.png",
 }
-local SFX = { splash = "sfx_WaterSplash.wav", slap = "", spray = "", scream = "", grab = "",
+local SFX = { splash = "sfx_WaterSplash.wav", slap = "Foxo_Slap.wav", spray = "", scream = "Foxo_Scream.wav",
+	teleport = "sfx_Teleport.wav", failVoice = "Foxo_TeleportFail.wav", fail = "sfx_TeleportFail.wav", loud = "Foxo_Loud.wav", grab = "",
 	mallet = "", clock = "", melodica = "" }
 local SONGS = {
 	{ name = "Trail Intro", id = "trailIntro.wav" },
@@ -98,6 +100,9 @@ local slots, selected = {}, 1
 local stamina, hp, comics = 100, 100, 0
 local running, looking = false, false
 local lastHit = 0
+local foxoOn = true
+local dead = false
+local DAMAGE = 999 -- one catch is a jumpscare
 
 local world = Instance.new("Folder")
 world.Name, world.Parent = "FoxoLocal", workspace
@@ -252,13 +257,46 @@ end
 
 local function frame(col, row) foxoImg.ImageRectOffset = Vector2.new(col * 140, row * 200) end
 
+local function showFoxo()
+	foxo:FindFirstChildOfClass("BillboardGui").Enabled = foxoOn
+end
+
+local function teleport(root)
+	for i = 0, 4 do
+		frame(i, 3)
+		task.wait(0.08)
+	end
+	if dead or not foxoOn then return end
+	if math.random() < 0.3 then -- failed teleport, he is stuck for a moment
+		stunned = os.clock() + 5
+		sound("fail")
+		sound("failVoice")
+		caption("*Teleport fails*")
+		local img = foxoImg
+		img.Image = asset(IMG.fail)
+		for i = 0, 16 do
+			img.ImageRectOffset = Vector2.new(i % 6 * 140, i // 6 * 200)
+			task.wait(0.12)
+		end
+		img.Image = asset(IMG.foxo)
+	else
+		local pos = floorAt(root.Position - root.CFrame.LookVector * 25)
+		if not wet(pos) then
+			foxo.CFrame = CFrame.new(pos + Vector3.new(0, 4.25, 0))
+			sound("teleport")
+			caption("*Teleport*")
+		end
+	end
+	frame(0, 0)
+end
+
 task.spawn(function()
 	while true do
 		local interval = math.max(0.35, 1.2 - comics * 0.1)
 		if fast then interval = 0.2 elseif os.clock() < slowed then interval = 2.5 end
 		task.wait(interval)
 		local _, root = getChar()
-		if not root or comics >= TOTAL_COMICS then continue end
+		if dead or not foxoOn or not root or comics >= TOTAL_COMICS then continue end
 		if os.clock() < stunned then
 			frame(math.floor(os.clock() * 4) % 2, 1)
 			continue
@@ -269,6 +307,10 @@ task.spawn(function()
 		if (goal - foxo.Position).Magnitude < 6 and lure then
 			task.wait(10) -- putting the fire out
 			if lure then lure:Destroy() lure = nil end
+			continue
+		end
+		if not lure and (goal - foxo.Position).Magnitude > 50 and math.random() < 0.08 then
+			teleport(root)
 			continue
 		end
 		path:ComputeAsync(from, floorAt(goal))
@@ -283,19 +325,39 @@ task.spawn(function()
 			here, left = nextPos, left - step
 			if left <= 0 then break end
 		end
-		if os.clock() < stunned then continue end
+		if dead or not foxoOn or os.clock() < stunned then continue end
 		TweenService:Create(foxo, TweenInfo.new(0.15), { CFrame = CFrame.new(here + Vector3.new(0, 4.25, 0)) }):Play()
 		caption("*SLAP*")
 		sound("slap")
 		for i = 0, 4 do
+			if dead then break end
 			frame(i, 0)
 			task.wait(0.04)
 		end
 	end
 end)
 
+-- ========= JUMPSCARE =========
+local function jumpscare(hum, root)
+	dead, looking, running = true, false, false
+	root.Anchored = true
+	frame(0, 1) -- angry face
+	local bb = foxo:FindFirstChildOfClass("BillboardGui")
+	bb.AlwaysOnTop = true
+	local face = foxo.Position + Vector3.new(0, 1.3, 0)
+	local away = (root.Position - foxo.Position) * Vector3.new(1, 0, 1)
+	away = away.Magnitude > 0.1 and away.Unit or Vector3.zAxis
+	camera.CameraType = Enum.CameraType.Scriptable
+	sound("loud")
+	TweenService:Create(camera, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+		{ CFrame = CFrame.lookAt(face + away * 3.5, face) }):Play()
+	task.delay(1.8, function()
+		if hum.Parent then hum.Health = 0 end
+	end)
+end
+
 -- ========= ITEM USE =========
-local function nearFoxo(root, range) return (foxo.Position - root.Position).Magnitude < range end
+local function nearFoxo(root, range) return foxoOn and (foxo.Position - root.Position).Magnitude < range end
 
 local function stun(seconds)
 	stunned = os.clock() + seconds
@@ -374,7 +436,7 @@ end
 local function useSelected()
 	local _, root = getChar()
 	local id = slots[selected]
-	if root and id then
+	if root and id and not dead then
 		slots[selected] = nil
 		refresh()
 		use[id](root)
@@ -423,6 +485,8 @@ local function newRound(root)
 	slots, puddles, lure = {}, {}, nil
 	comics, hp, stamina, fast, stunned, slowed = 0, 100, 100, false, os.clock() + 8, 0
 	spawnFoxo(root)
+	dead = false
+	showFoxo()
 	local list = { "oos", "ext", "fire", "water", "clock", "rng", "mallet", "melodica" }
 	for i = 1, 16 do
 		local a = i / 16 * math.pi * 2
@@ -468,6 +532,22 @@ close.Activated:Connect(function() mp.Visible = false end)
 local function toggleMusic() mp.Visible = not mp.Visible end
 button(gui, UDim2.new(1, -82, 0, 162), UDim2.fromOffset(70, 30), "MUSIC", toggleMusic)
 
+-- ========= FOXO TOGGLE =========
+local foxoButton
+local function toggleFoxo()
+	local _, root = getChar()
+	if not root or dead then return end
+	foxoOn = not foxoOn
+	if foxoOn then
+		spawnFoxo(root)
+		stunned = os.clock() + 3 -- head start
+		frame(0, 0)
+	end
+	showFoxo()
+	foxoButton.Text = foxoOn and "FOXO: ON" or "FOXO: OFF"
+end
+foxoButton = button(gui, UDim2.new(1, -112, 0, 198), UDim2.fromOffset(100, 30), "FOXO: ON", toggleFoxo)
+
 -- ========= CONTROLS =========
 if UIS.TouchEnabled then
 	local runBtn
@@ -490,6 +570,7 @@ UIS.InputBegan:Connect(function(input, processed)
 	if keys[input.KeyCode] then selected = keys[input.KeyCode]; refresh()
 	elseif input.KeyCode == Enum.KeyCode.E then useSelected()
 	elseif input.KeyCode == Enum.KeyCode.M then toggleMusic()
+	elseif input.KeyCode == Enum.KeyCode.F then toggleFoxo()
 	elseif input.KeyCode == Enum.KeyCode.Q then looking = true
 	elseif input.KeyCode == Enum.KeyCode.LeftShift then running = true end
 end)
@@ -517,7 +598,7 @@ RunService.Heartbeat:Connect(function(dt)
 		and Vector2.new(math.floor(os.clock() * 10) % 4 * 140, math.clamp(math.floor(music.PlaybackLoudness / 120), 0, 3) * 102)
 		or Vector2.zero
 	local hum, root = getChar()
-	if not hum then return end
+	if not hum or dead then return end
 	local moving = hum.MoveDirection.Magnitude > 0
 	local sprint = running and moving and stamina > 0
 	if sprint then
@@ -528,14 +609,15 @@ RunService.Heartbeat:Connect(function(dt)
 	hum.WalkSpeed = sprint and 26 or 16
 	setStamina(stamina / 100)
 
-	if comics < TOTAL_COMICS and os.clock() > stunned and os.clock() - lastHit > 2
+	if foxoOn and comics < TOTAL_COMICS and os.clock() > stunned and os.clock() - lastHit > 2
 		and (foxo.Position - root.Position).Magnitude < 5 then
-		lastHit, hp = os.clock(), hp - 35
+		lastHit, hp = os.clock(), hp - DAMAGE
 		caption("Ouch!")
 		if hp <= 0 then
-			caption("Foxo caught you! Try again")
-			spawnFoxo(root)
-			newRound(root)
+			hpHolder.Visible = true
+			setHp(0)
+			jumpscare(hum, root)
+			return
 		end
 	elseif os.clock() - lastHit > 6 then
 		hp = math.min(100, hp + 5 * dt)
@@ -548,6 +630,8 @@ end)
 local function start(char)
 	local root = char:WaitForChild("HumanoidRootPart")
 	task.wait(1)
+	camera.CameraType = Enum.CameraType.Custom
+	camera.CameraSubject = char:FindFirstChildOfClass("Humanoid")
 	player.CameraMode = Enum.CameraMode.LockFirstPerson
 	pcall(function()
 		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)
