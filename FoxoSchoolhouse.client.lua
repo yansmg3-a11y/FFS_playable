@@ -430,6 +430,8 @@ local function schoolPoint(x, y, z) -- model position -> place in the game
 end
 
 local buildSchool, randomSchoolSpot, moveToSchool
+local lightSchool -- colors the school for a mode
+local whoIsNear -- positions of everyone who opens doors, filled in below
 do
 	local BOXES = {
 		{-77,1,43,0.1,2,8,2}, {-69,1,40,0.1,2,2,2}, {-69,1,52,0.1,2,18,2}, {-67,5,58,0.1,2,6,2},
@@ -568,30 +570,189 @@ do
 		{-50,48}, {-38,36}, {-40,30}, {-44,68}, {-52,26}, {-76,30}, {-48,66}, {-46,24},
 		{-46,56},
 	}
-	-- colors until the textures arrive. Parts are named so they are easy to texture
+	-- openings that get a door: picture, wall direction, wall position, middle of the opening
+	local DOORS = {
+		{"DoorOrange", "x", -69, 42}, {"DoorOrange", "z", 27, -46}, {"DoorOrange", "z", 31, -54}, {"DoorOrange", "z", 31, -32},
+		{"DoorOrange", "z", 31, -24}, {"DoorOrange", "z", 33, -60}, {"DoorYellow", "x", -43, 36}, {"DoorYellow", "x", -35, 56},
+		{"DoorYellow", "x", -29, 60}, {"DoorYellow", "z", 39, -30}, {"DoorYellow", "z", 45, -58}, {"DoorYellow", "z", 57, -60},
+		{"SwingDoor", "x", -49, 32}, {"SwingDoor", "x", -43, 32}, {"SwingDoor", "x", -37, 68}, {"SwingDoor", "z", 39, -64},
+		{"SwingDoor", "z", 39, -56}, {"ElevatorDoor", "z", 71, -26},
+	}
+	-- lighting from the lightmaps: one color for every tile, 32 across and 26 down
+	local LIGHTS = {
+		normal = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeaeaeaffffffffffffeaeaeaffffffffffffffffffffffffffffffffffffffffff58330975480b7042085a3002ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff785117b99a20b08b1b70440affffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe8e8e8ecececd8d8d8ffffffffffffffffff8c763cbeb44eb3a13b7b551bfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff9f9f9fffffffffffff5f5f5ffffffecececffffffeaeaeaffffffffffffffffff837349a59f6894824b6e4f20fffffffffffffbfbfbfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffdfdfdfffffffffffffffffffafafaf5f5f5fffffffffffffffffff7f7f7fbfbfbfffffffffffffffffffdfdfdfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffbfbfbfffffff9f9f9ffffffffffffffffffffffffecececfffffff2f2f2f4f4f4fffffff8f8f8fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffdfdfdf9f9f9ffffffecececedededf8f8f8f4f4f4fffffffffffffffffffbfbfbffffff565656616161686969fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffbfbfbfdfdfdfffffffffffffffffff4f4f4f8f8f8edededeeeeeefffffff5f5f5fafafaffffff5a5b5a565556515151ffffffffffffffffffffffffffffffffffffffffffeaeaeafffffffffffff8f8f89e9e9e959595aaaaaaaaaaaac2c2c2dcdcdcfffffffbfbfbfffffff5f5f5f2f2f2ffffffeeeeeef2f2f2f8f8f8f4f4f4fffffff7f7f7e4e4e4e0e0e0afafafffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff9f9f9f959595959595b5b5b5c2c2c2efefeffffffffffffffefefefafafafffffffffffffffffffbfbfbfcfcfcffffffffffffefefefe7e7e7d6d6d6b6b6b6f5f5f5ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff9f9f9faaaaaac2c2c2cbcbcbbfbfbfefefefefefeffffffffffffff5f5f5f4f4f4fffffff8f8f8fffffffffffffbfbfbffffffefefefe5e5e5c7c7c7afafafffffffffffffffffffffffffffffffffffffffffffecececffffffffffffffffffb6b6b6c3c3c3fffffffffffffffffffffffffffffffffffffffffffffffffffffffbfbfbfffffffffffffffffffffffffffffffffffffffffff5f5f5f8f8f8fbfbfbffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc3c3c3e0e0e0fffffffffffffffffffffffffffffffffffffffffffffffff5f5f5fafafafffffffffffffffffffffffffffffffffffff5f5f5f2f2f2fffffffffffffbfbfbf9f9f9ffffffffffffffffffffffffffffffffffffffffffffffffd1d1d1efefeffbfbfbfffffffffffffbfbfbfffffffffffffffffffffffffffffff5f5f5f2f2f2ffffffffffffeeeeeefffffffbfbfbf7f7f7fffffffffffffffffffffffff8f8f8fbfbfbffffffffffffffffffffffffffffffffffffffffffefefeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff5f5f5f2f2f2fffffffffffff4f4f4f4f4f4ffffffffffffffffffffffffffffffffffffffffffffffffefefeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff4f4f4f5f5f5f8f8f8f4f4f4fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff9f9f9fffffffffffffffffffffffffbfbfbffffffffffffffffffffffffffffffffffffffffffffffffffffffedededf4f4f4eaeaeafffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffbfbfbe7e7e7d3d3d3d4d4d4dadadaefefeffffffffffffffdfdfdedededd2d2d2d1d1d1c3c3c3fffffffffffffbfbfbfffffff4f4f4f4f4f4ffffffecececffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe4e4e4dbdbdbc4c4c4d6d6d6e9e9e9ffffffffffffffffffeeeeeef0f0f0ebebebdcdcdcd5d5d5ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffcececeadadadf5f5f5fffffff2f2f2f4f4f4ffffffecececffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe2e2e2cececeffffffffffffffffffeaeaeaf8f8f8e8e8e8ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff9e9e9ec8c8c8c6c6c6c9c9c9d1d1d1e0e0e0ecececffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffaaaaaaaeaeaed8d8d8cfcfcfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffa7a7a7aaaaaacbcbcbc5c5c5cececef0f0f0eaeaeaffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffcececeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffadadadffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+		speedy = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffa4ffffa8ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffb5a95bd9c96dfcea7ffae881f0de7cccbd6afcec87f8eb88d7ce79fffffffffffffbfbfbe9e9ecffffffffffffffffffeaffbbc7e9a5d5ffbccafeba9acd98ffffff5880634d7158365141ffffffffffffffffffffffffffffffffffffffffffe8d274fff688ffff92ffff92ffff95bcad63ffff97ffff9cfffe99feffffffffffd0d1e6babbd4d1d4eddcdff5ffffffe9ffbedbffb9d8ffc5d4ffc7b6f0b8ffffff94d2a88acda577b696ffffffffffffffffffffffffffffffffffffffffffd7c36cffea83ffff90ffff91ffff94b3a55effff99ffff9cfffe9c777ab47d80bc6265a6595ea26466b56b6ebbffffffe8ffc2d4f7b5d5ffc4ceffc5baf5bfffffffb3ffd0b1ffd5a2f7d1ffffffffffffffffffffffffffffffffffffd6bd6adec46fddc36ecbb668c1ad63b6a160b7a362ffffffffffffffffffffffffffffffffffffffffffc9cf91d6e1a2d7ebade6ffc5e2ffc8d4ffcbd0ffcec7ffd5c3ffd8bbffdfb6ffe2afffe7a9ffeda6ffee9fffeffffffffffffffffffffffffffffffffffffffffffffffffffff795fff997fffa9cfffb9effffffffffffffffffffffffffffffffffbffaffc0f0ffc5e3ffcad8fac4cbfac9c2f3c6a7dcb8ffffffffffffffffffffffffffffffffffffffffffe8c473fff18cfff38effd981ffffffffffffffffffffffffffe28dfff39afff69dfff69ffffffffffffffffffffffffffffffffeffc1f9ffc5eeffcad7f4c3d8fbcbc9f6ccbbebc698c9aec1ffe5ffffffffffffffffffffffffffffffffffffffef8dffef8fffef8fffef8ffffffffffffffffffffffffffed486ffef9afff09efff2a0fff1a7f6dd9cf0dc9ff7e8acfaefb6ffffffffffffeefdcdd8f3caceecc6d1fedaffffffffffffc0ffe8ffffffffffffaffff7a9fffda7ffffffffffffe98fffe98fffe98fffe990ffffffffffffffffffffffffeac07fffe195ffeaa1ffeba3ffe8a6f5d8a0f4daa4f6e2aff2e4b3ffffffffffffe3efc9cfe5c6bed7bcc9f2d7ffffffffffffbdfcecffffffffffffaffffda8ffffa7ffffa4ffffffe48effe48fffe490ffe192ffffffffffffffffffffffffba9665e1b67effd597ffd799e3bf8effffffffffffffffffffffffffffffffffffd4ddc0b8cab4a5b8a8b2d5c4ffffffffffffa7d9d4ffffffffffff9ee8ea9ff0f592e2e7ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd1bda0e2d8bcded8bfffffffffffffffffffa6c3bcffffffffffff98c5c5ffffffffffffffffffffffffffffffffffffffffffffffffffffffffd28fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc8b29ce2d2bedacfbfffffffffffffffffffa1bbb9ffffffffffff93bfc2fffffffffffffffffffffffffffffffffffffffffffffffffffffff2af7affd095ffcf96ffc28fecae81ffffffffffffffffffffffffffffffffffffffffffffffff9c877cbaa9a0b1a69fffffffffffffffffffa4bac1ffffffffffff97bfccffffffffffffadf0ffa7edffa0e7ff9be1feffffffffffffffffffffffffffcc94ffcc96ffcb9affbb90ffffffffffff97705ca57a66c99a85e6b5a2e8b9a9e3bdb1e5c4b9f2d9d3f1dfdbeae2e2dbe2e8c8d4dba9bdc8ffffffffffff9cc2d5ffffffffffffadeeffaaedffa6edff82bad6ffffffffffffffffffffffffffc696ffc697ffc59affbe98ffffffffffffa17262ffffffffffffffffffffffffffffffffffffffffffffffffffffffdde1efffffffbbcee1ffffffffffffaed4f0ffffffffffffaee7ffaae8ffa8e7ff84b8d9ffffffffffffffffffffffffffbf96ffc098ffb998f2a287ffffffffffffd39282ffffffffffffffffffffffffffffffffffffffffffffffffffffffdddaf1ffffffcedefbffffffffffffbde1ffffffffffffffa6d9ff9ed1fb93c6f0729abdffffffffffff5d3d30ffba94ffb997ffb897ffffffffffffffffffffffffffb0a5ffffffffffffffffffffffffffffffffffffe5bfd3f1d1e8e9d3f0dcd5f5ffffffcdd6fdffffffffffffbcdbffffffffffffff8eb4de7fa1cb7595b9556f8affffffffffff8a5747ffb496ffb598fda189ffffffffffffffffffffffffffb5b1ffffffffffffffffffffffffffffffffffffe5bcd9f2ccede8cff3dbcff8ffffffcdd0ffc9d2ffc0d4ffbdd4ffafccffffffffffffffffffffffffffffffffffffffffffffd2806cffaf96ff9f8bdb8678ffffffffffffffffffffffffffaeb5ffffffffffffffffffffffffffffffffffffc199b8d5afd4e4c4f1decafcffffffcccaffc9caffc1ceffbdcfffa4b7f1ffffffffffffffffffffffffffffffffffffffffffffa991ff9e8cd58075b26b62ffffffffffffffffffffffffffa0adffa9bbffa6bdbf8097946579ffffffffffff7b6077907390a489b1ddc5ffffffffa5a0d2a7a5daa3a8e29ba2da737cacffffffffffffffffffffffffffffffffffffffffffffa894ffffffffffffffffffffffffffffffffffffffffffffa2b6ffa8c2ffabcbdd90b2ab728effffffffffffffffffffffffffffffddc0ffd5bdffaea4df9792c86b699557577b40405c373952ffffffffffffffffffffffffffffffffffffffa496ffffffffffffce7775f28b8ff99098ff97a5ff9badffa4c1ffa6c5ffa8d0d085ab9d6786ffffffffffffffffffffffffffffffac91cbffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff988fffffffffffffff9397ff9fa8ff9facffa1b6ff9fbaffa1c4ffa2caffa4d3ffa8deffaae4df97cfce8fc3af7eb09f76a88b6c9978628effffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffde7d75ffffffffffffff9ca3ff9cabff9cb0ff9eb7ff9ebdffffffffffffffffffffffffffffffae73a3ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffb56460ffffffffffffff8d98ff9badff9bb0ff9cb9fc8cacffffffffffffffffffffffffffffff915f8affffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff9abcff9ac0ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+	}
+	local lit, lights = {}, LIGHTS.normal
+
+	-- tile number under a model position
+	local function tileAt(x, z)
+		return math.floor((x + 79) / 2), math.floor((z - 23) / 2)
+	end
+	local function paint(entry)
+		local thing, property, x, z, base = table.unpack(entry)
+		local light = Color3.new(1, 1, 1)
+		if x >= 0 and x < 32 and z >= 0 and z < 26 then
+			local i = (z * 32 + x) * 6
+			light = Color3.fromHex(string.sub(lights, i + 1, i + 6))
+		end
+		thing[property] = Color3.new(base.R * light.R, base.G * light.G, base.B * light.B)
+	end
+	-- remembers what to color. x and z are the model position the light is taken from
+	local function lightUp(thing, property, x, z, base)
+		local tx, tz = tileAt(x, z)
+		local entry = { thing, property, tx, tz, base or Color3.new(1, 1, 1) }
+		table.insert(lit, entry)
+		paint(entry)
+	end
+	function lightSchool(name)
+		lights = LIGHTS[name] or LIGHTS.normal
+		for _, entry in lit do paint(entry) end
+	end
+
+	local ELEVATOR_X, ELEVATOR_Z = -26, 71 -- the little room behind the elevator door
+
+	-- parts are named after what they are. Colors show only if a picture is missing
 	local KINDS = {
 		{ "Floor", Color3.fromRGB(196, 140, 84) },
 		{ "Wall", Color3.fromRGB(222, 214, 190) },
 		{ "Ceiling", Color3.fromRGB(235, 235, 235) },
 		{ "Desk", Color3.fromRGB(130, 85, 45) },
 	}
+	local TILE = 2 * SCHOOL_SCALE -- one picture covers 2x2 model units
+	local doors = {} -- { position, list of textures, closed id, open id }
+
+	local STEP = { [Enum.NormalId.Left] = { -1, 0 }, [Enum.NormalId.Right] = { 1, 0 },
+		[Enum.NormalId.Front] = { 0, -1 }, [Enum.NormalId.Back] = { 0, 1 } }
+
+	local function cover(part, id, faces, wide, tall)
+		local list = {}
+		local at = (part.Position - SCHOOL_AT) / SCHOOL_SCALE + Vector3.new(-47, 0, 17) -- model position
+		for _, face in faces do
+			local texture = make("Texture", { Texture = id, Face = face, StudsPerTileU = wide or TILE,
+				StudsPerTileV = tall or TILE }, part)
+			table.insert(list, texture)
+			local step = STEP[face] or { 0, 0 }
+			lightUp(texture, "Color3", at.X + step[1], at.Z + step[2])
+		end
+		return list
+	end
+
 	local function piece(kind, size, cf)
-		make("Part", { Name = KINDS[kind][1], Anchored = true, Size = size, CFrame = cf, Color = KINDS[kind][2],
+		return make("Part", { Name = KINDS[kind][1], Anchored = true, Size = size, CFrame = cf, Color = KINDS[kind][2],
 			Material = Enum.Material.SmoothPlastic, CastShadow = false, TopSurface = Enum.SurfaceType.Smooth,
 			BottomSurface = Enum.SurfaceType.Smooth }, schoolFolder)
+	end
+
+	-- the two big faces of a thin wall
+	local function sides(size)
+		if size.X < size.Z then return { Enum.NormalId.Left, Enum.NormalId.Right } end
+		return { Enum.NormalId.Front, Enum.NormalId.Back }
+	end
+
+	-- a flat picture that nothing bumps into
+	local function panel(alongX, width, height, position, thick)
+		local size = alongX and Vector3.new(width, height, thick) or Vector3.new(thick, height, width)
+		local part = piece(2, size, CFrame.new(position))
+		part.Transparency, part.CanCollide, part.CanQuery = 1, false, false
+		return part, sides(size)
+	end
+
+	local function addDoor(kind, axis, at, middle)
+		local alongX = axis == "z"
+		local x, z = alongX and middle or at, alongX and at or middle
+		local centre = schoolPoint(x, 1, z)
+		local width = (kind == "SwingDoor" or kind == "ElevatorDoor") and TILE or TILE / 2
+		local part, faces = panel(alongX, width, TILE, centre, 0.4)
+		local closed = asset("Env_" .. kind .. ".png")
+		local open = asset("Env_" .. kind .. (kind == "ElevatorDoor" and "Open.png" or "_Open.png"))
+		table.insert(doors, { centre, cover(part, closed, faces, width, TILE), closed, open })
+		if width < TILE then -- brick on both sides of the narrow classroom doors
+			local side = (TILE - width) / 2
+			for _, way in { -1, 1 } do
+				local offset = (alongX and Vector3.xAxis or Vector3.zAxis) * way * (width + side) / 2
+				local size = alongX and Vector3.new(side, TILE, 0.6) or Vector3.new(0.6, TILE, side)
+				cover(piece(2, size, CFrame.new(centre + offset)), asset("Env_BrickWall.png"), sides(size))
+			end
+		end
 	end
 
 	function buildSchool()
 		if schoolFolder and schoolFolder.Parent then return end
 		schoolFolder = make("Folder", { Name = "FoxoSchool" }, workspace)
+		doors, lit = {}, {}
+		local brick, carpet, ceiling = asset("Env_BrickWall.png"), asset("Env_Classic_OrangeCarpet.png"),
+			asset("Env_Ceiling.png")
+		local windows = 0
+		local tiles = {}
 		for _, b in BOXES do
-			piece(b[7], Vector3.new(b[4], b[5], b[6]) * SCHOOL_SCALE, CFrame.new(schoolPoint(b[1], b[2], b[3])))
+			local nx, nz = math.max(1, math.round(b[4] / 2)), math.max(1, math.round(b[6] / 2))
+			if b[4] > 40 and b[6] > 40 then nx, nz = 1, 1 end -- the big field outside stays whole
+			local wx, wz = b[4] / nx, b[6] / nz
+			for i = 0, nx - 1 do
+				for j = 0, nz - 1 do
+					table.insert(tiles, { b[1] - b[4] / 2 + (i + 0.5) * wx, b[2], b[3] - b[6] / 2 + (j + 0.5) * wz,
+						wx, b[5], wz, b[7] })
+				end
+			end
+		end
+		for _, b in tiles do
+			local size = Vector3.new(b[4], b[5], b[6]) * SCHOOL_SCALE
+			local centre = schoolPoint(b[1], b[2], b[3])
+			local part = piece(b[7], size, CFrame.new(centre))
+			if b[7] == 1 then
+				cover(part, carpet, { Enum.NormalId.Top })
+			elseif b[7] == 3 then
+				cover(part, ceiling, { Enum.NormalId.Bottom })
+			elseif math.abs(b[1] - ELEVATOR_X) <= 1.1 and b[3] > ELEVATOR_Z + 0.5 and b[3] < ELEVATOR_Z + 2.5
+				and math.max(b[4], b[6]) <= 2.1 then
+				cover(part, asset("Env_ElevatorWall.png"), sides(size))
+			elseif b[5] >= 4 and b[2] - b[5] / 2 < 0.5 then
+				cover(part, asset("Env_BrickWallFade.png"), sides(size), TILE, TILE * 4) -- tall walls get dark
+			else
+				cover(part, brick, sides(size))
+			end
+		end
+		for _, b in BOXES do -- windows on every fourth stretch of the long walls
+			local alongX = b[4] > b[6]
+			local length = math.max(b[4], b[6])
+			if b[7] == 2 and b[5] == 2 and length >= 6 then
+				local centre = schoolPoint(b[1], b[2], b[3])
+				for i = 1, length // 2 - 1, 4 do
+					windows += 1
+					local offset = (alongX and Vector3.xAxis or Vector3.zAxis) * ((i + 0.5) * 2 - length / 2) * SCHOOL_SCALE
+					local window, faces = panel(alongX, TILE, TILE, centre + offset, 0.8)
+					local file = windows == 5 and "Env_BrickWall_WindowBroken.png" or "Env_BrickWall_Window.png"
+					cover(window, asset(file), faces)
+				end
+			end
 		end
 		for _, d in DESKS do
 			local height = d[7] - d[6]
-			piece(4, Vector3.new(d[3], height, d[4]) * SCHOOL_SCALE,
+			local desk = piece(4, Vector3.new(d[3], height, d[4]) * SCHOOL_SCALE,
 				CFrame.new(schoolPoint(d[1], d[6] + height / 2, d[2])) * CFrame.Angles(0, math.rad(d[5]), 0))
+			lightUp(desk, "Color", d[1], d[2], desk.Color)
 		end
+		for _, door in DOORS do addDoor(table.unpack(door)) end
+
+		-- doors open while you or Foxo are close
+		task.spawn(function()
+			local folder = schoolFolder
+			while folder.Parent do
+				task.wait(0.15)
+				if not schoolOn then continue end
+				local near = whoIsNear and whoIsNear() or {}
+				for _, door in doors do
+					local id = door[3]
+					for _, position in near do
+						if (position - door[1]).Magnitude < 10 then id = door[4] break end
+					end
+					for _, texture in door[2] do
+						if texture.Texture ~= id then texture.Texture = id end
+					end
+				end
+			end
+		end)
 	end
 
 	-- a floor spot inside the school, at least "away" studs from a position
@@ -635,6 +796,18 @@ local function foxes()
 	local list = { foxo }
 	for _, c in clones do table.insert(list, c.body) end
 	return list
+end
+
+function whoIsNear()
+	local near = {}
+	local _, root = getChar()
+	if root then table.insert(near, root.Position) end
+	if foxoOn then
+		for _, body in foxes() do
+			if body.Parent then table.insert(near, body.Position) end
+		end
+	end
+	return near
 end
 
 local function showFoxo()
@@ -1264,6 +1437,7 @@ local function newRound(root)
 	roundId += 1
 	local id = roundId
 	foxoButton.Visible = true
+	if lightSchool then lightSchool(mode == "speedy" and "speedy" or "normal") end
 	world:ClearAllChildren()
 	foxo, foxoImg = billboard(CFrame.new(), IMG.foxo, 6, 8.5)
 	foxoImg.ImageRectSize = Vector2.new(140, 200)
@@ -1572,6 +1746,7 @@ function lobby(root)
 	local hum = root.Parent:FindFirstChildOfClass("Humanoid")
 	if hum then hum.CameraOffset = eyeOffset end
 	foxoButton.Visible = false
+	if lightSchool then lightSchool("normal") end
 	gui.Enabled = true
 	refresh()
 	dead = false
