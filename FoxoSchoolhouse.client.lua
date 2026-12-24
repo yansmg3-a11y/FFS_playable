@@ -167,6 +167,17 @@ local function sound(name)
 	Debris:AddItem(s, 10)
 end
 
+-- dither fades: 14 patterns, from a few dots (0) to solid (13)
+local function dither(parent, color, z)
+	return image(parent, "NckDither.png", UDim2.new(), UDim2.fromScale(1, 1), { ImageRectSize = Vector2.new(320, 180),
+		ScaleType = Enum.ScaleType.Crop, ImageColor3 = color, ImageTransparency = 0.999, ZIndex = z })
+end
+local function setDither(o, amount) -- 0 = nothing, 1 = solid
+	local k = math.clamp(math.floor(amount * 14), 0, 14) - 1
+	o.ImageTransparency = k < 0 and 0.999 or 0
+	if k >= 0 then o.ImageRectOffset = Vector2.new(k % 3 * 320, k // 3 * 180) end
+end
+
 -- ========= NICEC00LKIDD INTRO =========
 -- plays once before the game starts. Times are seconds into nckGames.wav
 do
@@ -192,16 +203,15 @@ do
 			{ ImageRectSize = Vector2.new(CELL_W, CELL_H), ImageTransparency = 0.999 })
 		ready = ready and sheets[i].Image ~= ""
 	end
-	local flash = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1),
-		BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 2 }, screen)
-	local cover = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0),
-		BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 3 }, screen)
+	local flash = dither(screen, Color3.new(1, 1, 1), 2)
+	local cover = dither(intro, Color3.new(0, 0, 0), 3)
+	ready = ready and cover.Image ~= ""
 
 	local music = make("Sound", { SoundId = asset("nckGames.wav"), Volume = 1 }, intro)
 
 	if ready and music.SoundId ~= "" then
 		pcall(function()
-			game:GetService("ContentProvider"):PreloadAsync({ sheets[1], sheets[2], sheets[3], sheets[4], music })
+			game:GetService("ContentProvider"):PreloadAsync({ sheets[1], sheets[2], sheets[3], sheets[4], cover, music })
 		end)
 		local limit = os.clock() + 5
 		while not music.IsLoaded and os.clock() < limit do task.wait() end
@@ -216,16 +226,29 @@ do
 				for i, s in sheets do s.ImageTransparency = i == k // 6 + 1 and 0 or 0.999 end
 				sheets[k // 6 + 1].ImageRectOffset = Vector2.new(k % 2 * CELL_W, k % 6 // 2 * CELL_H)
 			end
-			if t >= FLASH and t < FLASH_END then
-				flash.BackgroundTransparency = 0.52 + 0.48 * (t - FLASH) / (FLASH_END - FLASH)
-			else
-				flash.BackgroundTransparency = 1
-			end
-			cover.BackgroundTransparency = 1 - math.clamp((t - FADE) / (FADE_END - FADE), 0, 1)
+			local white = 0
+			if t >= FLASH and t < FLASH_END then white = 0.5 * (FLASH_END - t) / (FLASH_END - FLASH) end
+			setDither(flash, white)
+			setDither(cover, (t - FADE) / (FADE_END - FADE))
 			RunService.RenderStepped:Wait()
 		until t >= FADE_END + 0.2
+
+		-- dither from black into the game, while the game sets itself up
+		back:Destroy()
+		music:Destroy()
+		task.spawn(function()
+			task.wait(1.2)
+			local start = os.clock()
+			repeat
+				local left = 1 - (os.clock() - start) / 0.6
+				setDither(cover, left)
+				RunService.RenderStepped:Wait()
+			until left <= 0
+			intro:Destroy()
+		end)
+	else
+		intro:Destroy()
 	end
-	intro:Destroy()
 end
 
 local captions = make("Frame", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 1),
@@ -357,12 +380,32 @@ local function animate(img, fw, fh, count, delayTime)
 	end)
 end
 
+-- solid floor under pos (searching from "up" studs above it). nil if there is none
+local function ground(pos, up)
+	local ignore = { world }
+	for _, other in Players:GetPlayers() do
+		if other.Character then table.insert(ignore, other.Character) end
+	end
+	local p = RaycastParams.new()
+	p.FilterDescendantsInstances = ignore
+	p.RespectCanCollide = true
+	local hit = workspace:Raycast(pos + Vector3.new(0, up, 0), Vector3.new(0, -500, 0), p)
+	return hit and hit.Position
+end
+
+-- a floor spot near the player, on the same level as them
+local function spotNear(root, distance)
+	local floor = ground(root.Position, 0)
+	local spot = floor and ground(floor + root.CFrame.LookVector * distance, 3)
+	if spot and math.abs(spot.Y - floor.Y) < 4 then return spot end
+end
+
 -- ========= FOXO =========
 local foxo, foxoImg = billboard(CFrame.new(), IMG.foxo, 6, 8.5)
 foxoImg.ImageRectSize = Vector2.new(140, 200)
 local stunned, slowed, fast = 0, 0, false
 local lure, puddles = nil, {}
-local path = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 6 })
+local path = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 6, AgentCanJump = false })
 
 local function wet(pos)
 	for p in puddles do
@@ -421,8 +464,8 @@ local function teleport(root)
 		img.Image = asset(IMG.foxo)
 		failing = false
 	else
-		local pos = floorAt(root.Position - root.CFrame.LookVector * 25)
-		if not wet(pos) then
+		local pos = spotNear(root, -25)
+		if pos and not wet(pos) then
 			foxo.CFrame = CFrame.new(pos + Vector3.new(0, 4.25, 0))
 			sound("teleport")
 			caption("*Teleport*", foxoSpot)
@@ -436,21 +479,23 @@ local function spawnFoxo(root)
 	spawnId += 1
 	local id, img, body = spawnId, foxoImg, foxo
 	spawning = true
-	local ground = floorAt(root.Position + root.CFrame.LookVector * 35) + Vector3.new(0, 4.25, 0)
+	local spot = spotNear(root, 35) or spotNear(root, -35) or spotNear(root, 20) or spotNear(root, -20)
+		or spotNear(root, 8) or floorAt(root.Position)
+	local landing = spot + Vector3.new(0, 4.25, 0)
 	local function show(i)
 		img.ImageRectSize = Vector2.new(140, 200)
 		img.ImageRectOffset = Vector2.new(i % 6 * 140, i // 6 * 200)
 	end
 	img.Image = asset(IMG.drop)
 	show(0)
-	body.CFrame = CFrame.new(ground + Vector3.new(0, 45, 0)) -- out of nowhere
+	body.CFrame = CFrame.new(landing + Vector3.new(0, 45, 0)) -- out of nowhere
 	task.spawn(function()
 		local fall = TweenService:Create(body, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
-			{ CFrame = CFrame.new(ground) })
+			{ CFrame = CFrame.new(landing) })
 		fall:Play()
 		task.wait(0.9)
 		if id ~= spawnId or not img.Parent then return end
-		caption("*Thud*", ground)
+		caption("*Thud*", landing)
 		for i = 1, 17 do -- land, stand up, pull out the ruler
 			show(i)
 			task.wait(0.12)
@@ -477,7 +522,8 @@ task.spawn(function()
 		end
 		if lure and not lure.Parent then lure = nil end
 		local goal = lure and lure.Position or root.Position
-		local from = floorAt(foxo.Position)
+		local feet = foxo.Position - Vector3.new(0, 4.25, 0)
+		local from = ground(feet, 2.5) or feet
 		if (goal - foxo.Position).Magnitude < 6 and lure then
 			task.wait(10) -- putting the fire out
 			if lure then lure:Destroy() lure = nil end
@@ -487,17 +533,25 @@ task.spawn(function()
 			teleport(root)
 			continue
 		end
-		path:ComputeAsync(from, floorAt(goal))
+		path:ComputeAsync(from, ground(goal, 0) or goal)
 		local points = path.Status == Enum.PathStatus.Success and path:GetWaypoints() or {}
 		local left = (goal - foxo.Position).Magnitude > 90 and 16 or 6 -- big bounce when far
 		local here = from
+		-- walk in small steps that stay on the floor
+		local blocked = false
 		for i = 2, #points do
-			local d = points[i].Position - here
-			local step = math.min(left, d.Magnitude)
-			local nextPos = step > 0 and here + d.Unit * step or here
-			if wet(nextPos) then break end
-			here, left = nextPos, left - step
-			if left <= 0 then break end
+			while left > 0 and not blocked do
+				local flat = (points[i].Position - here) * Vector3.new(1, 0, 1)
+				if flat.Magnitude < 0.1 then break end
+				local step = math.min(2, left, flat.Magnitude)
+				local nextPos = ground(here + flat.Unit * step, 2.5)
+				if not nextPos or wet(nextPos) then
+					blocked = true
+				else
+					here, left = nextPos, left - step
+				end
+			end
+			if blocked or left <= 0 then break end
 		end
 		if dead or spawning or not foxoOn or os.clock() < stunned then continue end
 		TweenService:Create(foxo, TweenInfo.new(0.15), { CFrame = CFrame.new(here + Vector3.new(0, 4.25, 0)) }):Play()
@@ -515,18 +569,40 @@ end)
 local function jumpscare(hum, root)
 	dead, looking, running = true, false, false
 	root.Anchored = true
-	frame(0, 1) -- angry face
-	local bb = foxo:FindFirstChildOfClass("BillboardGui")
-	bb.AlwaysOnTop = true
-	local face = foxo.Position + Vector3.new(0, 1.3, 0)
-	local away = (root.Position - foxo.Position) * Vector3.new(1, 0, 1)
-	away = away.Magnitude > 0.1 and away.Unit or Vector3.zAxis
 	camera.CameraType = Enum.CameraType.Scriptable
+	foxo:FindFirstChildOfClass("BillboardGui").Enabled = false
+
+	local scare = make("ScreenGui", { Name = "FoxoScare", IgnoreGuiInset = true, ResetOnSpawn = false,
+		DisplayOrder = 50 }, player.PlayerGui)
+	local back = dither(scare, Color3.new(0, 0, 0), 1)
+	local screen = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 2 }, scare)
+	make("UIAspectRatioConstraint", { AspectRatio = 4 / 3 }, screen)
+	-- smiling Foxo, first picture of the sheet, very close to your face
+	local face = image(screen, IMG.foxo, UDim2.fromScale(-0.12, -0.54), UDim2.fromScale(1.18, 2.25),
+		{ ImageRectSize = Vector2.new(140, 200), ImageColor3 = Color3.fromRGB(110, 110, 110) })
+	local cover = dither(scare, Color3.new(0, 0, 0), 3)
 	sound("loud")
-	TweenService:Create(camera, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
-		{ CFrame = CFrame.lookAt(face + away * 3.5, face) }):Play()
-	task.delay(1.8, function()
+	TweenService:Create(face, TweenInfo.new(0.2), { ImageColor3 = Color3.new(1, 1, 1) }):Play()
+
+	task.spawn(function()
+		local began, far = os.clock(), false
+		repeat
+			local t = os.clock() - began
+			setDither(back, (t - 0.3) / 0.25) -- the room disappears
+			if t >= 1 and not far then -- suddenly he is far away in the dark
+				far = true
+				face.AnchorPoint = Vector2.new(0.5, 0.5)
+				face.Position, face.Size = UDim2.fromScale(0.5, 0.52), UDim2.fromScale(0.158, 0.3)
+				face.ImageColor3 = Color3.fromRGB(120, 75, 30)
+				setDither(back, 1)
+			end
+			setDither(cover, (t - 1.25) / 0.4)
+			RunService.RenderStepped:Wait()
+		until t >= 1.8
 		if hum.Parent then hum.Health = 0 end
+		task.wait(1)
+		scare:Destroy()
 	end)
 end
 
@@ -723,14 +799,34 @@ foxoButton = button(gui, UDim2.new(0.5, -5, 0, 12), UDim2.fromOffset(100, 30), "
 -- ========= CONTROLS =========
 if UIS.TouchEnabled then
 	local runBtn
-	runBtn = button(gui, UDim2.new(1, -170, 1, -190), UDim2.fromOffset(64, 64), "RUN", function()
+	runBtn = button(gui, UDim2.new(), UDim2.fromOffset(64, 64), "RUN", function()
 		running = not running
-		runBtn.Text = running and "RUN ON" or "RUN"
+		runBtn.BackgroundColor3 = running and Color3.fromRGB(60, 190, 60) or Color3.fromRGB(255, 150, 0)
 	end)
-	button(gui, UDim2.new(1, -95, 1, -190), UDim2.fromOffset(64, 64), "USE", useSelected)
-	local lb = button(gui, UDim2.new(1, -245, 1, -110), UDim2.fromOffset(64, 64), "LOOK", function() end)
+	local useBtn = button(gui, UDim2.new(), UDim2.fromOffset(64, 64), "USE", useSelected)
+	local lb = button(gui, UDim2.new(), UDim2.fromOffset(64, 64), "LOOK", function() end)
 	lb.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch then looking = true end end)
 	lb.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch then looking = false end end)
+
+	-- follow the real jump button, so nothing covers it on phones or iPads
+	RunService.RenderStepped:Connect(function()
+		local screen = gui.AbsoluteSize
+		local small = math.min(screen.X, screen.Y) <= 500
+		local js = small and 70 or 120
+		local jx, jy = screen.X - (js * 1.5 - 10), screen.Y - (small and js + 20 or js * 1.75)
+		local touch = player.PlayerGui:FindFirstChild("TouchGui")
+		local jump = touch and touch:FindFirstChild("JumpButton", true)
+		if jump and jump.AbsoluteSize.X > 0 then
+			local at = jump.AbsolutePosition - gui.AbsolutePosition
+			js, jx, jy = jump.AbsoluteSize.X, at.X, at.Y
+		end
+		local size = small and 64 or 80
+		local right, top = jx + js, jy - size - 14
+		for _, b in { runBtn, useBtn, lb } do b.Size = UDim2.fromOffset(size, size) end
+		useBtn.Position = UDim2.fromOffset(right - size, top)
+		runBtn.Position = UDim2.fromOffset(right - size * 2 - 12, top)
+		lb.Position = UDim2.fromOffset(jx - size - 16, jy + js - size)
+	end)
 end
 
 local keys = { [Enum.KeyCode.One] = 1, [Enum.KeyCode.Two] = 2, [Enum.KeyCode.Three] = 3,
