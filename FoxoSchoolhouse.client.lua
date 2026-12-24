@@ -45,9 +45,7 @@ local IMG = {
 	spark = "Particle_ExplosionSparkSheet.png",
 }
 local SFX = { splash = "sfx_WaterSplash.wav", slap = "Foxo_Slap.wav", spray = "", scream = "Foxo_Scream.wav",
-	teleport = "sfx_Teleport.wav", fail = "sfx_TeleportFail.wav", loud = "Foxo_Loud.wav", niceHey0 = "Nice_Hey0.wav", niceHey2 = "Nice_Hey2.wav", niceWin = "Nice_Win0.wav", niceClick = "Nice_ClickOn.wav",
-	niceAngry = "Nice_Angry3.wav", niceScream0 = "Nice_Scream0.wav", niceScream1 = "Nice_Scream1.wav",
-	revGrab = "Rev_RAA_0.wav", revWarn = "Rev_Liberty_0.wav", grab = "",
+	teleport = "sfx_Teleport.wav", fail = "sfx_TeleportFail.wav", loud = "Foxo_Loud.wav", revGrab = "Rev_RAA_0.wav", revWarn = "Rev_Liberty_0.wav", grab = "",
 	mallet = "", clock = "", melodica = "" }
 local SONGS = {
 	{ name = "Trail Intro", id = "trailIntro.wav" },
@@ -421,12 +419,205 @@ local function spotNear(root, distance)
 	if spot and math.abs(spot.Y - floor.Y) < 4 then return spot end
 end
 
+-- ========= THE SCHOOL MODEL =========
+-- built from the model's flat pieces, far away from the Roblox map
+local SCHOOL_AT = Vector3.new(20000, 500, 20000)
+local SCHOOL_SCALE = 6 -- studs per model unit (halls are 12 studs wide and tall)
+local schoolOn, schoolFolder, returnTo = false, nil, nil
+
+local function schoolPoint(x, y, z) -- model position -> place in the game
+	return SCHOOL_AT + (Vector3.new(x, y, z) - Vector3.new(-47, 0, 17)) * SCHOOL_SCALE
+end
+
+local buildSchool, randomSchoolSpot, moveToSchool
+do
+	local BOXES = {
+		{-77,1,43,0.1,2,8,2}, {-69,1,40,0.1,2,2,2}, {-69,1,52,0.1,2,18,2}, {-67,5,58,0.1,2,6,2},
+		{-65,1,35,0.1,2,8,2}, {-65,1,51,0.1,2,12,2}, {-63,1,36,0.1,2,6,2}, {-61,5,58,0.1,2,6,2},
+		{-59,1,27,0.1,2,8,2}, {-59,1,47,0.1,2,4,2}, {-57,3,42,0.1,2,6,2}, {-57,1,36,0.1,2,6,2},
+		{-57,1,53,0.1,2,8,2}, {-57,1,67,0.1,2,12,2}, {-55,1,36,0.1,2,6,2}, {-55,1,51,0.1,2,12,2},
+		{-55,5,58,0.1,2,6,2}, {-51,2,27,0.1,4,8,2}, {-51,1,46,0.1,2,2,2}, {-51,1,53,0.1,2,8,2},
+		{-49,2,29,0.1,4,4,2}, {-49,1,35,0.1,2,4,2}, {-49,1,55,0.1,2,4,2}, {-47,1,46,0.1,2,2,2},
+		{-47,1,51,0.1,2,4,2}, {-45,1,46,0.1,2,2,2}, {-45,1,53,0.1,2,8,2}, {-43,2,29,0.1,4,4,2},
+		{-43,1,34,0.1,2,2,2}, {-43,1,38,0.1,2,2,2}, {-41,1,27,0.1,2,8,2}, {-39,1,61,0.1,2,8,2},
+		{-39,1,72,0.1,2,2,2}, {-37,2,27,0.1,4,8,2}, {-37,1,36,0.1,2,6,2}, {-37,1,48,0.1,2,6,2},
+		{-37,4,68,0.1,4,2,2}, {-37,3,66,0.1,6,2,2}, {-37,3,70,0.1,6,2,2}, {-35,3,50,0.1,6,10,2},
+		{-35,3,63,0.1,6,4,2}, {-35,3,42,0.1,2,6,2}, {-35,2,73,0.1,4,4,2}, {-35,1,36,0.1,2,6,2},
+		{-35,1,59,0.1,2,4,2}, {-35,5,58,0.1,2,6,2}, {-33,1,37,0.1,2,4,2}, {-29,2,34,0.1,4,2,2},
+		{-29,1,27,0.1,2,8,2}, {-29,1,57,0.1,2,4,2}, {-29,1,63,0.1,2,4,2}, {-27,2,34,0.1,4,2,2},
+		{-27,1,29,0.1,2,4,2}, {-27,1,40,0.1,2,10,2}, {-27,1,72,0.1,2,2,2}, {-25,1,72,0.1,2,2,2},
+		{-23,1,29,0.1,2,4,2}, {-23,1,39,0.1,2,12,2}, {-23,1,63,0.1,2,16,2}, {-21,1,38,0.1,2,14,2},
+		{-19,3,50,0.1,6,10,2}, {-50,-0.05,37,30,0.1,4,1}, {-30,-0.05,37,6,0.1,4,1}, {-22,-0.05,37,2,0.1,8,1},
+		{-40,-0.05,68,34,0.1,6,1}, {-49,-0.05,43,56,0.1,4,1}, {-47,-0.05,-5,64,0.1,72,1}, {-48,-0.05,63,18,0.1,4,1},
+		{-48,-0.05,72,18,0.1,2,1}, {-26,-0.05,56,6,0.1,2,1}, {-26,-0.05,64,6,0.1,2,1}, {-63,-0.05,53,12,0.1,8,1},
+		{-53,-0.05,53,4,0.1,8,1}, {-47,-0.05,55,4,0.1,4,1}, {-27,-0.05,50,16,0.1,10,1}, {-67,-0.05,48,4,0.1,2,1},
+		{-48,-0.05,48,22,0.1,2,1}, {-54,-0.05,59,30,0.1,4,1}, {-29,-0.05,60,12,0.1,6,1}, {-46,-0.05,52,2,0.1,2,1},
+		{-52,-0.05,40,50,0.1,2,1}, {-60,-0.05,34,10,0.1,2,1}, {-42,-0.05,34,14,0.1,2,1}, {-28,-0.05,34,2,0.1,2,1},
+		{-42,-0.05,46,10,0.1,2,1}, {-42,-0.05,50,10,0.1,2,1}, {-43,-0.05,32,44,0.1,2,1}, {-71,-0.05,46,12,0.1,2,1},
+		{-55,-0.05,46,8,0.1,2,1}, {-36,-0.05,73,2,0.1,4,1}, {-26,-0.05,72,2,0.1,2,1}, {-50,2.05,37,30,0.1,4,3},
+		{-30,2.05,37,6,0.1,4,3}, {-22,2.05,37,2,0.1,8,3}, {-63,2.05,53,12,0.1,8,3}, {-53,2.05,53,4,0.1,8,3},
+		{-47,2.05,55,4,0.1,4,3}, {-54,2.05,59,30,0.1,4,3}, {-29,2.05,60,12,0.1,6,3}, {-67,2.05,42,20,0.1,6,3},
+		{-28,2.05,43,14,0.1,4,3}, {-55,2.05,27,8,0.1,8,3}, {-55,2.05,46,8,0.1,2,3}, {-46,2.05,29,6,0.1,4,3},
+		{-33,2.05,27,8,0.1,8,3}, {-25,2.05,29,4,0.1,4,3}, {-31,2.05,40,8,0.1,2,3}, {-60,2.05,34,10,0.1,2,3},
+		{-42,2.05,34,14,0.1,2,3}, {-28,2.05,34,2,0.1,2,3}, {-26,2.05,56,6,0.1,2,3}, {-26,2.05,64,6,0.1,2,3},
+		{-42,2.05,46,10,0.1,2,3}, {-42,2.05,50,10,0.1,2,3}, {-43,2.05,32,44,0.1,2,3}, {-30,2.05,68,14,0.1,6,3},
+		{-67,2.05,48,4,0.1,2,3}, {-48,2.05,48,22,0.1,2,3}, {-46,2.05,52,2,0.1,2,3}, {-71,2.05,46,12,0.1,2,3},
+		{-26,2.05,72,2,0.1,2,3}, {-46,4.05,42,22,0.1,6,3}, {-28,4.05,32,6,0.1,2,3}, {-28,4.05,34,2,0.1,2,3},
+		{-27,6.05,50,16,0.1,10,3}, {-51,6.05,59,32,0.1,4,3}, {-34,6.05,68,6,0.1,6,3}, {-50,1,23,18,2,0.1,2},
+		{-33,2,23,8,4,0.1,2}, {-55,3,23,8,2,0.1,2}, {-48,1,27,2,2,0.1,2}, {-44,1,27,2,2,0.1,2},
+		{-25,1,27,4,2,0.1,2}, {-46,3,27,6,2,0.1,2}, {-60,1,31,10,2,0.1,2}, {-51,1,31,4,2,0.1,2},
+		{-38,1,31,10,2,0.1,2}, {-28,2,31,6,4,0.1,2}, {-22,1,31,2,2,0.1,2}, {-50,3,31,2,2,0.1,2},
+		{-40,3,31,6,2,0.1,2}, {-62,1,33,2,2,0.1,2}, {-58,1,33,2,2,0.1,2}, {-52,1,33,6,2,0.1,2},
+		{-40,1,33,6,2,0.1,2}, {-32,1,33,6,2,0.1,2}, {-25,1,33,4,2,0.1,2}, {-52,1,35,6,2,0.1,2},
+		{-30,1,35,6,2,0.1,2}, {-28,3,35,2,2,0.1,2}, {-71,1,39,12,2,0.1,2}, {-60,1,39,6,2,0.1,2},
+		{-52,1,39,6,2,0.1,2}, {-40,1,39,6,2,0.1,2}, {-33,1,39,4,2,0.1,2}, {-28,1,39,2,2,0.1,2},
+		{-46,3,39,22,2,0.1,2}, {-25,1,41,4,2,0.1,2}, {-27,5,45,16,2,0.1,2}, {-62,1,45,6,2,0.1,2},
+		{-56,1,45,2,2,0.1,2}, {-49,1,45,4,2,0.1,2}, {-39,1,45,12,2,0.1,2}, {-27,1,45,4,2,0.1,2},
+		{-20,1,45,2,2,0.1,2}, {-38,3,45,38,2,0.1,2}, {-73,1,47,8,2,0.1,2}, {-49,1,47,4,2,0.1,2},
+		{-60,1,49,10,2,0.1,2}, {-49,1,49,4,2,0.1,2}, {-41,1,51,8,2,0.1,2}, {-47,1,53,4,2,0.1,2},
+		{-27,3,55,16,6,0.1,2}, {-63,1,57,4,2,0.1,2}, {-57,1,57,4,2,0.1,2}, {-49,1,57,4,2,0.1,2},
+		{-42,1,57,6,2,0.1,2}, {-32,1,57,6,2,0.1,2}, {-52,3,61,34,6,0.1,2}, {-32,1,63,6,2,0.1,2},
+		{-34,1,65,10,2,0.1,2}, {-34,5,65,6,2,0.1,2}, {-36,3,65,2,2,0.1,2}, {-33,1,71,12,2,0.1,2},
+		{-24,1,71,2,2,0.1,2}, {-34,5,71,6,2,0.1,2}, {-36,3,71,2,2,0.1,2}, {-48,1,73,18,2,0.1,2},
+		{-26,1,73,2,2,0.1,2},
+	}
+	-- desks and tables: x, z, width, depth, turn, bottom, top
+	local DESKS = {
+		{-34,52.5,1.4,4.005,0,0.25,0.601},
+		{-34,52.498,0.7,3.57,0,-0.001,0.549},
+		{-31,52.5,1.4,4.005,0,0.25,0.601},
+		{-31,52.498,0.7,3.57,0,-0.001,0.549},
+		{-21,53,4.005,1.4,45,0.25,0.601},
+		{-21.001,52.998,3.57,0.7,45,-0.001,0.549},
+		{-27,51.5,1.4,4.005,65,0.25,0.601},
+		{-27.002,51.501,0.7,3.57,65,-0.001,0.549},
+		{-32.75,48,4.005,1.4,0,0.25,0.601},
+		{-32.752,48,3.57,0.7,0,-0.001,0.549},
+		{-20,47.5,1.4,4.005,0,0.25,0.601},
+		{-20,47.498,0.7,3.57,0,-0.001,0.549},
+		{-25.5,47,4.005,1.4,25,0.25,0.601},
+		{-25.502,46.999,3.57,0.7,25,-0.001,0.549},
+	}
+	-- floor tiles inside the school, where things can appear
+	local SPOTS = {
+		{-62,36}, {-38,70}, {-44,42}, {-68,28}, {-40,64}, {-60,54}, {-56,70}, {-20,48},
+		{-58,60}, {-58,42}, {-46,30}, {-54,64}, {-64,36}, {-32,52}, {-38,44}, {-40,38},
+		{-60,28}, {-40,70}, {-72,40}, {-52,66}, {-58,34}, {-54,56}, {-30,54}, {-42,26},
+		{-54,38}, {-74,28}, {-46,64}, {-32,26}, {-52,58}, {-40,44}, {-36,24}, {-52,40},
+		{-54,30}, {-30,28}, {-66,26}, {-26,50}, {-70,24}, {-42,60}, {-62,50}, {-52,32},
+		{-64,44}, {-68,42}, {-24,46}, {-26,24}, {-42,34}, {-42,66}, {-48,40}, {-32,66},
+		{-36,32}, {-44,48}, {-54,52}, {-60,60}, {-56,44}, {-28,62}, {-68,50}, {-34,52},
+		{-66,40}, {-50,62}, {-26,64}, {-38,50}, {-72,46}, {-60,34}, {-76,44}, {-28,36},
+		{-22,30}, {-30,60}, {-46,38}, {-34,26}, {-46,70}, {-78,26}, {-38,24}, {-50,36},
+		{-32,32}, {-48,72}, {-48,54}, {-50,28}, {-58,56}, {-46,44}, {-62,24}, {-34,60},
+		{-66,48}, {-20,54}, {-44,62}, {-60,42}, {-56,58}, {-48,28}, {-58,48}, {-22,38},
+		{-30,68}, {-58,30}, {-42,40}, {-74,42}, {-34,66}, {-64,24}, {-20,28}, {-38,32},
+		{-32,40}, {-40,58}, {-36,38}, {-56,32}, {-76,26}, {-30,42}, {-18,28}, {-54,26},
+		{-46,52}, {-34,40}, {-56,24}, {-32,46}, {-64,58}, {-52,46}, {-28,68}, {-40,32},
+		{-44,70}, {-68,56}, {-36,72}, {-24,60}, {-66,46}, {-26,70}, {-46,26}, {-42,48},
+		{-62,38}, {-64,32}, {-28,42}, {-68,30}, {-40,66}, {-26,44}, {-74,24}, {-34,48},
+		{-70,46}, {-64,38}, {-52,54}, {-32,54}, {-54,58}, {-66,54}, {-44,36}, {-32,28},
+		{-52,28}, {-28,50}, {-52,60}, {-22,44}, {-54,32}, {-66,28}, {-38,38}, {-26,52},
+		{-36,44}, {-42,62}, {-28,24}, {-30,48}, {-50,42}, {-34,46}, {-50,24}, {-26,26},
+		{-54,66}, {-48,60}, {-60,56}, {-24,66}, {-20,50}, {-52,68}, {-22,52}, {-46,32},
+		{-62,44}, {-54,40}, {-56,64}, {-26,60}, {-38,46}, {-48,34}, {-60,30}, {-20,24},
+		{-58,36}, {-22,26}, {-74,30}, {-34,54}, {-56,38}, {-50,64}, {-44,24}, {-32,60},
+		{-36,26}, {-60,36}, {-46,58}, {-30,30}, {-22,32}, {-30,62}, {-34,28}, {-70,26},
+		{-62,52}, {-50,38}, {-56,72}, {-68,44}, {-24,48}, {-58,44}, {-30,36}, {-26,58},
+		{-50,30}, {-62,26}, {-44,50}, {-34,62}, {-40,72}, {-28,30}, {-64,52}, {-56,46},
+		{-32,68}, {-60,44}, {-36,66}, {-42,28}, {-58,50}, {-54,72}, {-26,32}, {-30,70},
+		{-22,40}, {-40,46}, {-64,26}, {-20,30}, {-32,42}, {-52,42}, {-28,64}, {-54,46},
+		{-46,72}, {-30,44}, {-66,42}, {-26,66}, {-70,40}, {-76,46}, {-16,26}, {-28,38},
+		{-52,48}, {-28,70}, {-64,60}, {-68,58}, {-36,74}, {-58,58}, {-38,26}, {-42,68},
+		{-26,72}, {-64,34}, {-28,44}, {-62,58}, {-54,54}, {-42,42}, {-48,48}, {-24,54},
+		{-40,60}, {-52,56}, {-74,44}, {-54,28}, {-34,68}, {-62,32}, {-66,56}, {-38,66},
+		{-24,28}, {-36,40}, {-60,50}, {-58,24}, {-28,52}, {-22,46}, {-50,70}, {-44,30},
+		{-34,42}, {-56,26}, {-38,40}, {-32,48}, {-60,24}, {-24,62}, {-46,46}, {-30,50},
+		{-50,44}, {-40,26}, {-72,28}, {-62,40}, {-44,64}, {-56,60}, {-48,62}, {-60,58},
+		{-24,68}, {-58,32}, {-30,24}, {-26,46}, {-22,54}, {-44,38}, {-68,24}, {-56,34},
+		{-56,66}, {-48,36}, {-38,48}, {-60,32}, {-24,42}, {-18,30}, {-58,38}, {-54,60},
+		{-22,28}, {-30,58}, {-40,34}, {-52,30}, {-32,30}, {-56,40}, {-52,62}, {-32,62},
+		{-36,28}, {-46,60}, {-30,32}, {-66,30}, {-26,54}, {-70,28}, {-40,40}, {-28,26},
+		{-52,36}, {-20,52}, {-68,46}, {-46,34}, {-58,46}, {-54,68}, {-26,28}, {-64,40},
+		{-28,32}, {-20,26}, {-52,70}, {-32,70}, {-42,30}, {-54,42}, {-48,68}, {-40,48},
+		{-52,44}, {-28,66}, {-44,44}, {-54,48}, {-66,44}, {-48,42}, {-26,68}, {-60,38},
+		{-28,58}, {-28,40}, {-22,34}, {-50,58}, {-34,30}, {-72,42}, {-62,54}, {-38,28},
+		{-32,36}, {-76,40}, {-72,24}, {-64,54}, {-24,50}, {-46,66}, {-30,38}, {-50,32},
+		{-62,28}, {-62,60}, {-24,24}, {-24,56}, {-36,68}, {-46,40}, {-58,52}, {-22,42},
+		{-50,66}, {-44,26}, {-62,34}, {-74,46}, {-34,70}, {-44,58}, {-48,24}, {-32,44},
+		{-36,42}, {-24,30}, {-58,26}, {-42,36}, {-30,46}, {-50,40}, {-50,72}, {-34,44},
+		{-70,42}, {-36,34}, {-56,28}, {-16,28}, {-52,50}, {-48,58}, {-68,60}, {-24,64},
+		{-18,24}, {-46,48}, {-42,70}, {-26,42}, {-40,28}, {-72,30}, {-62,42}, {-44,66},
+		{-68,52}, {-52,24}, {-32,24}, {-56,62}, {-48,32}, {-42,44}, {-64,28}, {-68,26},
+		{-40,62}, {-56,36}, {-32,58}, {-78,28}, {-54,62}, {-42,50}, {-66,58}, {-48,56},
+		{-32,50}, {-60,52}, {-40,36}, {-52,64}, {-28,54}, {-22,48}, {-66,50}, {-44,32},
+		{-54,36}, {-48,30}, {-26,56}, {-60,26}, {-28,46}, {-28,28}, {-64,50}, {-66,24},
+		{-38,34}, {-26,48}, {-54,70}, {-26,30}, {-42,58}, {-76,28}, {-64,42}, {-48,64},
+		{-24,70}, {-46,54}, {-52,72}, {-38,68}, {-44,40}, {-54,44}, {-44,72}, {-56,68},
+		{-48,38}, {-20,46}, {-48,70}, {-24,44}, {-58,40}, {-16,24}, {-46,28}, {-50,26},
+		{-38,42}, {-34,58}, {-44,46}, {-40,68}, {-56,42}, {-60,40}, {-36,30}, {-30,52},
+		{-42,24}, {-74,26}, {-46,62}, {-34,50}, {-22,36}, {-50,60}, {-34,32}, {-40,42},
+		{-72,44}, {-62,56}, {-52,38}, {-72,26}, {-30,26}, {-24,52}, {-34,24}, {-46,36},
+		{-46,68}, {-62,30}, {-68,40}, {-24,26}, {-36,70}, {-42,32}, {-58,54}, {-42,64},
+		{-50,68}, {-44,28}, {-40,50}, {-30,66}, {-42,38}, {-54,50}, {-70,30}, {-48,44},
+		{-32,38}, {-28,60}, {-40,24}, {-68,48}, {-16,30}, {-52,52}, {-30,40}, {-26,62},
+		{-54,24}, {-42,72}, {-76,42}, {-28,34}, {-64,56}, {-68,54}, {-78,24}, {-42,46},
+		{-64,30}, {-24,58}, {-46,42}, {-78,30}, {-44,60}, {-70,44}, {-48,26}, {-66,60},
+		{-24,32}, {-58,28}, {-28,56}, {-74,40}, {-22,50}, {-38,30}, {-56,48}, {-66,52},
+		{-44,34}, {-36,36}, {-56,30}, {-76,24}, {-28,48}, {-18,26}, {-46,50}, {-22,24},
+		{-50,48}, {-38,36}, {-40,30}, {-44,68}, {-52,26}, {-76,30}, {-48,66}, {-46,24},
+		{-46,56},
+	}
+	-- colors until the textures arrive. Parts are named so they are easy to texture
+	local KINDS = {
+		{ "Floor", Color3.fromRGB(196, 140, 84) },
+		{ "Wall", Color3.fromRGB(222, 214, 190) },
+		{ "Ceiling", Color3.fromRGB(235, 235, 235) },
+		{ "Desk", Color3.fromRGB(130, 85, 45) },
+	}
+	local function piece(kind, size, cf)
+		make("Part", { Name = KINDS[kind][1], Anchored = true, Size = size, CFrame = cf, Color = KINDS[kind][2],
+			Material = Enum.Material.SmoothPlastic, CastShadow = false, TopSurface = Enum.SurfaceType.Smooth,
+			BottomSurface = Enum.SurfaceType.Smooth }, schoolFolder)
+	end
+
+	function buildSchool()
+		if schoolFolder and schoolFolder.Parent then return end
+		schoolFolder = make("Folder", { Name = "FoxoSchool" }, workspace)
+		for _, b in BOXES do
+			piece(b[7], Vector3.new(b[4], b[5], b[6]) * SCHOOL_SCALE, CFrame.new(schoolPoint(b[1], b[2], b[3])))
+		end
+		for _, d in DESKS do
+			local height = d[7] - d[6]
+			piece(4, Vector3.new(d[3], height, d[4]) * SCHOOL_SCALE,
+				CFrame.new(schoolPoint(d[1], d[6] + height / 2, d[2])) * CFrame.Angles(0, math.rad(d[5]), 0))
+		end
+	end
+
+	-- a floor spot inside the school, at least "away" studs from a position
+	function randomSchoolSpot(from, away)
+		local spot
+		for _ = 1, 30 do
+			local tile = SPOTS[math.random(#SPOTS)]
+			spot = schoolPoint(tile[1], 0, tile[2])
+			if (spot - from).Magnitude > away then break end
+		end
+		return spot
+	end
+end
+
+function moveToSchool(root)
+	buildSchool()
+	-- the middle of the long main hall
+	root.CFrame = CFrame.new(schoolPoint(-46, 0, 42) + Vector3.new(0, 4, 0))
+	root.AssemblyLinearVelocity = Vector3.zero
+end
+
 -- ========= FOXO =========
 local foxo, foxoImg = billboard(CFrame.new(), IMG.foxo, 6, 8.5)
 foxoImg.ImageRectSize = Vector2.new(140, 200)
 local stunned, slowed, fast = 0, 0, false
 local lure, puddles = nil, {}
-local noise = {} -- a loud sound Foxo goes to: noise.pos, noise.untilTime
 local path = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 6, AgentCanJump = false })
 
 local function wet(pos)
@@ -566,6 +757,7 @@ local function spawnFoxo(root)
 	spawning = true
 	local spot = spotNear(root, 35) or spotNear(root, -35) or spotNear(root, 20) or spotNear(root, -20)
 		or spotNear(root, 8) or floorAt(root.Position)
+	if schoolOn then spot = randomSchoolSpot(root.Position, 60) end
 	local landing = spot + Vector3.new(0, 4.25, 0)
 	local function show(i)
 		img.ImageRectSize = Vector2.new(140, 200)
@@ -609,19 +801,12 @@ task.spawn(function()
 		end
 		if lure and not lure.Parent then lure = nil end
 		local goal = lure and lure.Position or root.Position
-		if noise.pos then
-			if os.clock() > noise.untilTime or (noise.pos - foxo.Position).Magnitude < 8 then
-				noise.pos = nil
-			else
-				goal = noise.pos
-			end
-		end
 		if (goal - foxo.Position).Magnitude < 6 and lure then
 			task.wait(10) -- putting the fire out
 			if lure then lure:Destroy() lure = nil end
 			continue
 		end
-		if not lure and not noise.pos and (goal - foxo.Position).Magnitude > 50 and math.random() < 0.08 then
+		if not lure and (goal - foxo.Position).Magnitude > 50 and math.random() < 0.08 then
 			teleport(root)
 			continue
 		end
@@ -904,8 +1089,6 @@ end
 -- ========= REV (Power of Friendship) =========
 -- walks around. Break a rule where he can see it and he runs off with you
 local REV_SCALE = 7.6 / 237 -- studs per picture pixel
-local REV_SIGHT = 150 -- how far away he can see you, in studs
-local REV_SPEED = 60 -- how fast he runs at you (your sprint is 26)
 local REV = { -- file, cell width, cell height, where the feet are inside a cell
 	stand = { "RevStand.png", 240, 260, 253 },
 	lecture = { "RevEnd.png", 240, 260, 253 },
@@ -915,7 +1098,8 @@ local REV = { -- file, cell width, cell height, where the feet are inside a cell
 local function startRev(root, id)
 	local up = Vector3.new(0, 1, 0)
 	local floor = ground(root.Position, 0) or floorAt(root.Position)
-	local here = ground(floor + root.CFrame.LookVector * 25, 3) or floor
+	local here = schoolOn and randomSchoolSpot(root.Position, 30)
+		or ground(floor + root.CFrame.LookVector * 25, 3) or floor
 	local facing = -root.CFrame.LookVector
 	local body, img = billboard(CFrame.new(here), REV.stand[1], 7, 8)
 	local bb = body:FindFirstChildOfClass("BillboardGui")
@@ -942,7 +1126,7 @@ local function startRev(root, id)
 
 	local function sees(target)
 		local offset = target.Position - (here + up * 5)
-		if offset.Magnitude > REV_SIGHT then return false end
+		if offset.Magnitude > 45 then return false end
 		local flat = offset * Vector3.new(1, 0, 1)
 		if flat.Magnitude > 8 and facing:Dot(flat.Unit) < -0.2 then return false end -- behind his back
 		local ignore = { world }
@@ -1034,7 +1218,6 @@ local function startRev(root, id)
 	task.spawn(function()
 		local points, done, nextPath = nil, 0, 0
 		local ranFor, rest = 0, 0
-		local chasing, chasePath, chaseDone, nextChase, giveUp = nil, nil, 0, 0, 0
 		while id == roundId and body.Parent do
 			local dt = RunService.RenderStepped:Wait()
 			if dead then continue end
@@ -1042,42 +1225,9 @@ local function startRev(root, id)
 			local hum = getChar()
 			local sprinting = running and hum and hum.MoveDirection.Magnitude > 0
 			ranFor = sprinting and ranFor + dt or 0
-			if not chasing and os.clock() > rest and (ranFor > 0.6 or os.clock() - naughtyAt < 1) and sees(root) then
-				chasing = ranFor > 0.6 and "No running!" or "No causing trouble!"
-				chasePath, nextChase, giveUp = nil, 0, os.clock() + 10
-				caption("Rev: Hey! Stop right there!", function() return here end)
-				sound("revWarn")
-			end
-
-			-- sprint at the player, then grab them
-			if chasing then
-				local offset = (root.Position - here) * Vector3.new(1, 0, 1)
-				if offset.Magnitude < 5 then
-					grab(chasing)
-					chasing, points = nil, nil
-					ranFor, rest, naughtyAt = 0, os.clock() + 8, -10
-				elseif os.clock() > giveUp then -- could not reach you
-					chasing, points, rest = nil, nil, os.clock() + 4
-					naughtyAt = -10
-				else
-					if not chasePath or os.clock() > nextChase then
-						nextChase = os.clock() + 0.25
-						chasePath, chaseDone = pointsTo(route, here, root.Position), 0
-					end
-					chaseDone += REV_SPEED * dt
-					local spot = along(chasePath, chaseDone)
-					local move = (spot - here) * Vector3.new(1, 0, 1)
-					if move.Magnitude > 0.05 then
-						facing = move.Unit
-						here = ground(spot, 3) or here
-					end
-					local view = side()
-					if view == 0 then
-						show("main", math.floor(os.clock() * 16) % 5)
-					else
-						show("stand", view)
-					end
-				end
+			if os.clock() > rest and (ranFor > 0.6 or os.clock() - naughtyAt < 1) and sees(root) then
+				grab(ranFor > 0.6 and "No running!" or "No causing trouble!")
+				ranFor, rest, points, naughtyAt = 0, os.clock() + 8, nil, -10
 				continue
 			end
 
@@ -1110,152 +1260,6 @@ local function startRev(root, id)
 	end)
 end
 
--- ========= NICEC00LKID =========
--- wanders around. If he spots you he runs over and quizzes you on shapes
-local function startNice(root, id)
-	local SCALE = 6.5 / 220 -- studs per picture pixel
-	local SIGHT, SPEED, TRIES, SECONDS = 70, 34, 3, 5
-	local SHAPES = { { "CIRCLE", "●" }, { "SQUARE", "■" }, { "TRIANGLE", "▲" }, { "STAR", "★" } }
-	local up = Vector3.new(0, 1, 0)
-	local floor = ground(root.Position, 0) or floorAt(root.Position)
-	local here = ground(floor - root.CFrame.LookVector * 45, 3) or floor
-	local body, img = billboard(CFrame.new(here), "Nice_MainSheet_roblox.png", 200 * SCALE, 256 * SCALE)
-	local route = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 6, AgentCanJump = false })
-
-	local function show(file, cell)
-		img.Image = asset(file)
-		img.ImageRectSize = Vector2.new(200, 256)
-		local columns = file == "Nice_OutcomeSheet.png" and 4 or 5
-		img.ImageRectOffset = Vector2.new(cell % columns * 200, cell // columns * 256)
-		body.CFrame = CFrame.new(here + up * 125 * SCALE)
-	end
-	local function main(cell) show("Nice_MainSheet_roblox.png", cell) end
-	local function alive() return id == roundId and body.Parent and not dead end
-	local function spot() return here end
-
-	local points, index = nil, 2
-	local function move(distance) -- true while there is path left
-		while points and index <= #points and distance > 0 do
-			local d = (points[index] - here) * Vector3.new(1, 0, 1)
-			local step = math.min(distance, d.Magnitude)
-			if step > 0 then here = ground(here + d.Unit * step, 3) or here end
-			distance -= step
-			if step >= d.Magnitude - 0.01 then index += 1 end
-		end
-		return points ~= nil and index <= #points
-	end
-
-	local function sees()
-		local offset = root.Position - (here + up * 4)
-		if offset.Magnitude > SIGHT then return false end
-		local p = RaycastParams.new()
-		p.FilterDescendantsInstances = { world, player.Character }
-		p.RespectCanCollide = true
-		return workspace:Raycast(here + up * 4, offset, p) == nil
-	end
-
-	local function quiz()
-		main(6)
-		sound("niceHey" .. (math.random() < 0.5 and "0" or "2"))
-		caption("Nicec00lkid: Hey!", spot)
-		task.wait(1)
-		if not alive() then return end
-
-		local panel = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.66),
-			Size = UDim2.fromOffset(300, 130), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.3 }, gui)
-		local prompt = text(panel, UDim2.fromOffset(0, 4), UDim2.fromOffset(300, 30), "", 20)
-		local timer = make("Frame", { Position = UDim2.fromOffset(10, 118), BorderSizePixel = 0,
-			BackgroundColor3 = Color3.fromRGB(255, 40, 40) }, panel)
-		local answer
-		for i, shape in SHAPES do
-			-- Modal frees the mouse in first person
-			local b = make("TextButton", { Position = UDim2.fromOffset(12 + (i - 1) * 72, 40), Modal = true,
-				Size = UDim2.fromOffset(62, 70), Text = shape[2], TextSize = 46, Font = Enum.Font.SourceSansBold,
-				TextColor3 = Color3.new(1, 1, 1), BackgroundColor3 = Color3.fromRGB(190, 20, 20) }, panel)
-			b.Activated:Connect(function() answer = i end)
-			if UIS.GamepadEnabled and i == 1 then game:GetService("GuiService").SelectedObject = b end
-		end
-
-		local won = false
-		for try = 1, TRIES do
-			local want = math.random(#SHAPES)
-			answer = nil
-			prompt.Text = "Click on the " .. SHAPES[want][1] .. "!"
-			sound("niceClick")
-			local ending = os.clock() + SECONDS
-			while alive() and not answer and os.clock() < ending do
-				local left = math.max(0, ending - os.clock()) / SECONDS
-				timer.Size = UDim2.fromOffset(280 * left, 6)
-				if try == 1 then main(4 + math.floor(os.clock() * 2) % 2) end
-				task.wait()
-			end
-			if not alive() then break end
-			if answer == want then
-				won = true
-				break
-			end
-			-- wrong or too slow: a bit angrier each time
-			show("Nice_OutcomeSheet.png", math.min(3, try))
-			prompt.Text = answer and "Wrong!" or "Too slow!"
-			sound("niceAngry")
-			task.wait(2)
-		end
-		panel:Destroy()
-		if not alive() then return end
-
-		if won then
-			caption("Nicec00lkid: Yay!", spot)
-			sound("niceWin")
-			for cell = 0, 17 do
-				show("Nice_YaySheet_roblox.png", cell)
-				task.wait(0.1)
-			end
-			task.wait(1)
-		else
-			main(11)
-			sound("niceScream" .. math.random(0, 1))
-			caption("*SCREAMING*", spot)
-			noise.pos, noise.untilTime = here + up * 4, os.clock() + 20 -- Foxo heard that
-			stunned = 0
-			task.wait(5)
-		end
-	end
-
-	task.spawn(function()
-		local rest, nextPath = os.clock() + 8, 0
-		while id == roundId and body.Parent do
-			local dt = RunService.RenderStepped:Wait()
-			if dead then continue end
-			if os.clock() > rest and not carried and sees() then
-				local giveUp = os.clock() + 8
-				nextPath = 0
-				while alive() and os.clock() < giveUp and ((root.Position - here) * Vector3.new(1, 0, 1)).Magnitude > 7 do
-					if os.clock() > nextPath then
-						nextPath = os.clock() + 0.3
-						points, index = pointsTo(route, here, root.Position), 2
-					end
-					move(SPEED * RunService.RenderStepped:Wait())
-					main(({ 1, 2, 3, 2 })[math.floor(os.clock() * 12) % 4 + 1])
-				end
-				if alive() and ((root.Position - here) * Vector3.new(1, 0, 1)).Magnitude <= 9 then quiz() end
-				rest, points = os.clock() + 30, nil
-				continue
-			end
-			if move(7 * dt) then
-				main(({ 1, 2, 3, 2 })[math.floor(os.clock() * 6) % 4 + 1])
-			else
-				main(0)
-				if os.clock() > nextPath then
-					nextPath = os.clock() + 2
-					local a = math.random() * math.pi * 2
-					local goal = ground(here + Vector3.new(math.cos(a), 0, math.sin(a)) * math.random(30, 60), 6)
-					if goal then points, index = pointsTo(route, here, goal), 2 end
-				end
-			end
-		end
-	end)
-end
-
 local function newRound(root)
 	roundId += 1
 	local id = roundId
@@ -1275,6 +1279,7 @@ local function newRound(root)
 
 	local floor = ground(root.Position, 0) or floorAt(root.Position)
 	local function around(i, count, radius)
+		if schoolOn then return randomSchoolSpot(root.Position, 20) end
 		local a = i / count * math.pi * 2
 		local spot = floor + Vector3.new(math.cos(a) * radius, 0, math.sin(a) * radius)
 		return ground(spot, 3) or floorAt(spot)
@@ -1291,9 +1296,6 @@ local function newRound(root)
 		carried, naughtyAt = false, -10
 		startRev(root, id)
 	end
-
-	noise.pos = nil
-	if mode == "friends" then startNice(root, id) end
 
 	if mode == "clones" then
 		for i = 1, 7 do addClone(around(i, 7, 55), id) end
@@ -1583,6 +1585,31 @@ UIS.InputBegan:Connect(function(input, processed)
 	if menuClose then menuClose() else openBook() end
 end)
 
+-- ========= SCHOOL TOGGLE =========
+local schoolButton
+
+local function toggleSchool()
+	local _, root = getChar()
+	if not root or dead or carried then return end
+	schoolOn = not schoolOn
+	schoolButton.Text = schoolOn and "SCHOOL: ON" or "SCHOOL: OFF"
+	lobby(root) -- stops the running mode before moving
+	if schoolOn then
+		returnTo = root.CFrame
+		moveToSchool(root)
+	elseif returnTo then
+		root.CFrame = returnTo
+		root.AssemblyLinearVelocity = Vector3.zero
+	end
+end
+
+schoolButton = button(gui, UDim2.new(0.5, -60, 0, 80), UDim2.fromOffset(120, 28), "SCHOOL: OFF", toggleSchool)
+UIS.InputBegan:Connect(function(input, processed)
+	if input.KeyCode == Enum.KeyCode.DPadDown or (input.KeyCode == Enum.KeyCode.N and not processed) then
+		toggleSchool()
+	end
+end)
+
 -- ========= XBOX CONTROLLER =========
 -- LT use, RT pick up, X hold to run, Y hold to look back, B run on/off
 -- LB/RB change item slot, D-pad up opens and closes the book
@@ -1817,6 +1844,10 @@ local function start(char)
 		eyeOffset = Vector3.new(0, math.clamp(3.8 - eyeNow, -2.5, 0), 0)
 	end
 	camera.FieldOfView = 65
+	if schoolOn then
+		returnTo = root.CFrame
+		moveToSchool(root)
+	end
 	lobby(root)
 end
 player.CharacterAdded:Connect(start)
