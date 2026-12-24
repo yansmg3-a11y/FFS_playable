@@ -422,7 +422,7 @@ end
 -- ========= THE SCHOOL MODEL =========
 -- built from the model's flat pieces, far away from the Roblox map
 local SCHOOL_AT = Vector3.new(20000, 500, 20000)
-local SCHOOL_SCALE = 6 -- studs per model unit (halls are 12 studs wide and tall)
+local SCHOOL_SCALE = 5 -- studs per model unit (halls are 10 studs wide and tall)
 local schoolOn, schoolFolder, returnTo = false, nil, nil
 
 local function schoolPoint(x, y, z) -- model position -> place in the game
@@ -699,13 +699,39 @@ do
 		end
 		local picture = asset("Tree.png")
 		for _, t in { { -72, -30 }, { -58, -34 }, { -40, -28 }, { -24, -33 }, { -66, -14 }, { -50, -8 }, { -28, -12 },
-			{ -72, 8 }, { -56, 12 }, { -30, 6 }, { -20, 18 }, { -68, 22 } } do
+			{ -72, 14 }, { -56, 12 }, { -30, 15 }, { -20, 18 }, { -68, 22 } } do
 			local foot = schoolPoint(t[1], 0, t[2])
 			local trunk = piece(2, Vector3.new(1.5, 8, 1.5), CFrame.new(foot + Vector3.new(0, 4, 0)))
 			trunk.Name, trunk.Transparency = "Tree", 1
 			local bb = make("BillboardGui", { Size = UDim2.fromScale(15, 22), LightInfluence = 0,
 				StudsOffsetWorldSpace = Vector3.new(0, 7, 0) }, trunk)
 			make("ImageLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Image = picture }, bb)
+		end
+	end
+
+	-- a picture on a wall, facing toward smaller z. Sizes are in model units
+	local function poster(file, x, y, z, wide, tall)
+		local part = piece(2, Vector3.new(wide, tall, 0.02) * SCHOOL_SCALE, CFrame.new(schoolPoint(x, y, z)))
+		part.Name, part.Transparency, part.CanCollide, part.CanQuery = "Poster", 1, false, false
+		make("Decal", { Texture = asset(file), Face = Enum.NormalId.Front }, part)
+	end
+
+	local function buildFront()
+		poster("Env_PosterMain.png", -40, 3, 30.85, 9, 3) -- big sign over the doors
+		for _, x in { -42, -38 } do
+			local window, faces = panel(true, TILE, TILE, schoolPoint(x, 1, 30.88), 0.3)
+			cover(window, asset("Env_BrickWall_Window.png"), faces)
+		end
+		poster("EnvDeco_PosterRules.png", -36, 1, 44.85, 1.8, 1.8)
+		poster("EnvDeco_PosterSpray.png", -49, 1, 44.85, 1.8, 1.8)
+		poster("EnvDeco_PosterFoxoOs.png", -27, 1, 44.85, 1.8, 1.8)
+		local function flat(name, color, x, y, z, wide, deep)
+			local part = piece(1, Vector3.new(wide, 0.02, deep) * SCHOOL_SCALE, CFrame.new(schoolPoint(x, y, z)))
+			part.Name, part.Color = name, color
+		end
+		flat("Road", Color3.fromRGB(45, 45, 48), -47, -0.01, 5, 64, 8)
+		for x = -77, -17, 4 do
+			for _, z in { 3, 7 } do flat("RoadLine", Color3.new(1, 1, 1), x, 0.005, z, 2, 0.3) end
 		end
 	end
 
@@ -732,12 +758,23 @@ do
 				end
 			end
 		end
+		for _, b in BOXES do -- carpet under every ceiling that hangs over the lawn
+			local low, high = b[3] - b[6] / 2, math.min(31, b[3] + b[6] / 2)
+			if b[7] ~= 3 or high <= low then continue end
+			local nx, nz = math.max(1, math.round(b[4] / 2)), math.max(1, math.round((high - low) / 2))
+			local wx, wz = b[4] / nx, (high - low) / nz
+			for i = 0, nx - 1 do
+				for j = 0, nz - 1 do
+					table.insert(tiles, { b[1] - b[4] / 2 + (i + 0.5) * wx, -0.05, low + (j + 0.5) * wz, wx, 0.1, wz, 1 })
+				end
+			end
+		end
 		for _, b in tiles do
 			local size = Vector3.new(b[4], b[5], b[6]) * SCHOOL_SCALE
 			local centre = schoolPoint(b[1], b[2], b[3])
 			local part = piece(b[7], size, CFrame.new(centre))
 			if b[8] then
-				part.Name, part.Material, part.Color = "Grass", Enum.Material.Grass, Color3.fromRGB(60, 130, 40)
+				part.Name, part.Material, part.Color = "Grass", Enum.Material.SmoothPlastic, Color3.fromRGB(45, 125, 35)
 			elseif b[7] == 1 then
 				cover(part, carpet, { Enum.NormalId.Top })
 			elseif b[7] == 3 then
@@ -774,6 +811,7 @@ do
 		end
 		for _, door in DOORS do addDoor(table.unpack(door)) end
 		buildYard()
+		buildFront()
 
 		-- doors open while you or Foxo are close
 		task.spawn(function()
@@ -809,6 +847,22 @@ end
 
 local schoolMissing = false -- some pictures were not on GitHub last time
 
+local Lighting = game:GetService("Lighting")
+local oldLight
+local function brighten(on)
+	if on then
+		oldLight = oldLight or { Ambient = Lighting.Ambient, OutdoorAmbient = Lighting.OutdoorAmbient,
+			Brightness = Lighting.Brightness, ClockTime = Lighting.ClockTime, GlobalShadows = Lighting.GlobalShadows,
+			ExposureCompensation = Lighting.ExposureCompensation }
+		local soft = Color3.fromRGB(185, 185, 185)
+		Lighting.Ambient, Lighting.OutdoorAmbient, Lighting.GlobalShadows = soft, soft, false
+		Lighting.Brightness, Lighting.ClockTime, Lighting.ExposureCompensation = 1, 13, 0
+	elseif oldLight then
+		for name, value in oldLight do Lighting[name] = value end
+		oldLight = nil
+	end
+end
+
 function moveToSchool(root)
 	if schoolMissing and schoolFolder then schoolFolder:Destroy() end -- try the pictures again
 	buildSchool()
@@ -828,9 +882,12 @@ function moveToSchool(root)
 		note.TextWrapped = true
 		Debris:AddItem(note, 15)
 	end
-	-- the middle of the long main hall
-	root.CFrame = CFrame.new(schoolPoint(-46, 0, 42) + Vector3.new(0, 4, 0))
+	brighten(true)
+	-- outside, in front of the entrance
+	local spot = schoolPoint(-40, 0, 17) + Vector3.new(0, 4, 0)
+	root.CFrame = CFrame.lookAt(spot, spot + Vector3.zAxis)
 	root.AssemblyLinearVelocity = Vector3.zero
+	camera.CFrame = CFrame.lookAt(spot, spot + Vector3.zAxis)
 end
 
 -- ========= FOXO =========
@@ -1812,7 +1869,7 @@ function lobby(root)
 end
 
 -- always there. On PC the mouse is locked, so B opens and closes the book too
-bookButton = button(gui, UDim2.new(0.5, -50, 0, 48), UDim2.fromOffset(100, 28),
+bookButton = button(gui, UDim2.new(0, 8, 0, 124), UDim2.fromOffset(100, 28),
 	UIS.KeyboardEnabled and "BOOK (B)" or "BOOK", openBook)
 UIS.InputBegan:Connect(function(input, processed)
 	if processed or input.KeyCode ~= Enum.KeyCode.B then return end
@@ -1832,12 +1889,13 @@ local function toggleSchool()
 		returnTo = root.CFrame
 		moveToSchool(root)
 	elseif returnTo then
+		brighten(false)
 		root.CFrame = returnTo
 		root.AssemblyLinearVelocity = Vector3.zero
 	end
 end
 
-schoolButton = button(gui, UDim2.new(0.5, -60, 0, 80), UDim2.fromOffset(120, 28), "SCHOOL: OFF", toggleSchool)
+schoolButton = button(gui, UDim2.new(0, 8, 0, 156), UDim2.fromOffset(120, 28), "SCHOOL: OFF", toggleSchool)
 UIS.InputBegan:Connect(function(input, processed)
 	if input.KeyCode == Enum.KeyCode.DPadDown or (input.KeyCode == Enum.KeyCode.N and not processed) then
 		toggleSchool()
@@ -1928,7 +1986,7 @@ local close = make("ImageButton", { BackgroundTransparency = 1, Position = UDim2
 	ImageRectSize = Vector2.new(30, 30) }, mp)
 close.Activated:Connect(function() mp.Visible = false end)
 local function toggleMusic() mp.Visible = not mp.Visible end
-button(gui, UDim2.new(0.5, -85, 0, 12), UDim2.fromOffset(70, 30), "MUSIC", toggleMusic)
+button(gui, UDim2.new(0, 8, 0, 92), UDim2.fromOffset(70, 30), "MUSIC", toggleMusic)
 
 -- ========= FOXO TOGGLE =========
 local function toggleFoxo()
@@ -1941,7 +1999,7 @@ local function toggleFoxo()
 	showFoxo()
 	foxoButton.Text = foxoOn and "FOXO: ON" or "FOXO: OFF"
 end
-foxoButton = button(gui, UDim2.new(0.5, -5, 0, 12), UDim2.fromOffset(100, 30), "FOXO: ON", toggleFoxo)
+foxoButton = button(gui, UDim2.new(0, 8, 0, 188), UDim2.fromOffset(100, 30), "FOXO: ON", toggleFoxo)
 
 -- ========= CONTROLS =========
 if UIS.TouchEnabled then
@@ -2075,7 +2133,7 @@ local function start(char)
 		-- eyes about halfway up Foxo, like the gameplay video
 		local floorY = floorAt(root.Position).Y
 		local eyeNow = root.Position.Y - floorY + 1.5
-		eyeOffset = Vector3.new(0, math.clamp(3.8 - eyeNow, -2.5, 0), 0)
+		eyeOffset = Vector3.new(0, math.clamp(3.2 - eyeNow, -3, 0), 0)
 	end
 	camera.FieldOfView = 65
 	if schoolOn then
