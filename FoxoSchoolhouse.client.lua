@@ -120,6 +120,10 @@ local lastHit = 0
 local foxoOn = true
 local dead = false
 local DAMAGE = 999 -- one catch is a jumpscare
+local mode, goalComics, roundId = "normal", TOTAL_COMICS, 0
+local clones = {} -- extra Foxos for Clone Chaos
+local survive, record, usedItem = 0, 0, false
+pcall(function() record = tonumber(readfile(FOLDER .. "endless_record.txt")) or 0 end)
 
 local world = Instance.new("Folder")
 world.Name, world.Parent = "FoxoLocal", workspace
@@ -314,7 +318,13 @@ local function refresh()
 		if it then slotIcons[i].ImageRectOffset = Vector2.new(it.col * 32, it.row * 32) end
 	end
 	itemName.Text = ITEMS[slots[selected]] and ITEMS[slots[selected]].name or "Nothing"
-	comicText.Text = comics .. "/" .. TOTAL_COMICS .. " Comics"
+	if mode == "endless" then
+		comicText.Text = comics .. " Comics (Best " .. record .. ")"
+	elseif mode == "clones" then
+		comicText.Text = string.format("Survive %d:%02d", survive // 60, survive % 60)
+	else
+		comicText.Text = comics .. "/" .. TOTAL_COMICS .. " Comics"
+	end
 end
 for i, x in { 24, 62, 99, 137, 174 } do
 	local b = make("ImageButton", { BackgroundTransparency = 1, Position = UDim2.fromOffset(x - 17, 8),
@@ -418,8 +428,36 @@ local function frame(col, row) foxoImg.ImageRectOffset = Vector2.new(col * 140, 
 
 local function foxoSpot() return foxo.Position end
 
+local function foxes()
+	local list = { foxo }
+	for _, c in clones do table.insert(list, c.body) end
+	return list
+end
+
 local function showFoxo()
-	foxo:FindFirstChildOfClass("BillboardGui").Enabled = foxoOn
+	for _, body in foxes() do
+		body:FindFirstChildOfClass("BillboardGui").Enabled = foxoOn
+	end
+end
+
+-- follows a path for "left" studs without leaving the floor, returns the new floor position
+local function walk(body, route, goal, left)
+	local feet = body.Position - Vector3.new(0, 4.25, 0)
+	local here = ground(feet, 2.5) or feet
+	route:ComputeAsync(here, ground(goal, 0) or goal)
+	local points = route.Status == Enum.PathStatus.Success and route:GetWaypoints() or {}
+	for i = 2, #points do
+		while left > 0 do
+			local flat = (points[i].Position - here) * Vector3.new(1, 0, 1)
+			if flat.Magnitude < 0.1 then break end
+			local step = math.min(2, left, flat.Magnitude)
+			local nextPos = ground(here + flat.Unit * step, 2.5)
+			if not nextPos or wet(nextPos) then return here end
+			here, left = nextPos, left - step
+		end
+		if left <= 0 then break end
+	end
+	return here
 end
 
 local failing, spawning = false, false
@@ -512,18 +550,17 @@ end
 task.spawn(function()
 	while true do
 		local interval = math.max(0.35, 1.2 - comics * 0.1)
+		if mode == "speedy" then interval = 0.3 end
 		if fast then interval = 0.2 elseif os.clock() < slowed then interval = 2.5 end
 		task.wait(interval)
 		local _, root = getChar()
-		if dead or spawning or not foxoOn or not root or comics >= TOTAL_COMICS then continue end
+		if dead or spawning or not foxoOn or not root or comics >= goalComics then continue end
 		if os.clock() < stunned then
 			frame(math.floor(os.clock() * 4) % 2, 1)
 			continue
 		end
 		if lure and not lure.Parent then lure = nil end
 		local goal = lure and lure.Position or root.Position
-		local feet = foxo.Position - Vector3.new(0, 4.25, 0)
-		local from = ground(feet, 2.5) or feet
 		if (goal - foxo.Position).Magnitude < 6 and lure then
 			task.wait(10) -- putting the fire out
 			if lure then lure:Destroy() lure = nil end
@@ -533,26 +570,8 @@ task.spawn(function()
 			teleport(root)
 			continue
 		end
-		path:ComputeAsync(from, ground(goal, 0) or goal)
-		local points = path.Status == Enum.PathStatus.Success and path:GetWaypoints() or {}
 		local left = (goal - foxo.Position).Magnitude > 90 and 16 or 6 -- big bounce when far
-		local here = from
-		-- walk in small steps that stay on the floor
-		local blocked = false
-		for i = 2, #points do
-			while left > 0 and not blocked do
-				local flat = (points[i].Position - here) * Vector3.new(1, 0, 1)
-				if flat.Magnitude < 0.1 then break end
-				local step = math.min(2, left, flat.Magnitude)
-				local nextPos = ground(here + flat.Unit * step, 2.5)
-				if not nextPos or wet(nextPos) then
-					blocked = true
-				else
-					here, left = nextPos, left - step
-				end
-			end
-			if blocked or left <= 0 then break end
-		end
+		local here = walk(foxo, path, goal, left)
 		if dead or spawning or not foxoOn or os.clock() < stunned then continue end
 		TweenService:Create(foxo, TweenInfo.new(0.15), { CFrame = CFrame.new(here + Vector3.new(0, 4.25, 0)) }):Play()
 		caption("*SLAP*", foxoSpot)
@@ -565,12 +584,36 @@ task.spawn(function()
 	end
 end)
 
+-- ========= CLONES =========
+local function addClone(position, id)
+	local body, img = billboard(CFrame.new(position + Vector3.new(0, 4.25, 0)), IMG.foxo, 6, 8.5)
+	img.ImageRectSize = Vector2.new(140, 200)
+	table.insert(clones, { body = body, img = img })
+	task.spawn(function()
+		local route = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 6, AgentCanJump = false })
+		task.wait(3 + math.random())
+		while id == roundId and body.Parent do
+			task.wait(os.clock() < slowed and 2.5 or 1.2 + math.random() * 0.6)
+			local _, root = getChar()
+			if dead or not foxoOn or not root or os.clock() < stunned then continue end
+			local goal = lure and lure.Parent and lure.Position or root.Position
+			local here = walk(body, route, goal, 6)
+			if dead or id ~= roundId or os.clock() < stunned then continue end
+			TweenService:Create(body, TweenInfo.new(0.15), { CFrame = CFrame.new(here + Vector3.new(0, 4.25, 0)) }):Play()
+			for i = 0, 4 do
+				img.ImageRectOffset = Vector2.new(i * 140, 0)
+				task.wait(0.04)
+			end
+		end
+	end)
+end
+
 -- ========= JUMPSCARE =========
 local function jumpscare(hum, root)
 	dead, looking, running = true, false, false
 	root.Anchored = true
 	camera.CameraType = Enum.CameraType.Scriptable
-	foxo:FindFirstChildOfClass("BillboardGui").Enabled = false
+	for _, body in foxes() do body:FindFirstChildOfClass("BillboardGui").Enabled = false end
 
 	local scare = make("ScreenGui", { Name = "FoxoScare", IgnoreGuiInset = true, ResetOnSpawn = false,
 		DisplayOrder = 50 }, player.PlayerGui)
@@ -607,7 +650,13 @@ local function jumpscare(hum, root)
 end
 
 -- ========= ITEM USE =========
-local function nearFoxo(root, range) return foxoOn and not spawning and not failing and (foxo.Position - root.Position).Magnitude < range end
+local function nearFoxo(root, range)
+	if not foxoOn or spawning or failing then return false end
+	for _, body in foxes() do
+		if (body.Position - root.Position).Magnitude < range then return true end
+	end
+	return false
+end
 
 local function stun(seconds)
 	stunned = os.clock() + seconds
@@ -688,18 +737,33 @@ local function useSelected()
 	local id = slots[selected]
 	if root and id and not dead then
 		slots[selected] = nil
+		usedItem = true
 		refresh()
 		use[id](root)
 	end
 end
 
 -- ========= PICKUPS =========
+local play -- defined after the book menu
+local foxoButton
+
+-- leave the round and open the book again
+local function finish(message, id)
+	caption(message)
+	task.delay(3, function()
+		local _, root = getChar()
+		if id == roundId and root and not dead then play(root) end
+	end)
+end
+
 local function pickup(pos, id)
 	local p = make("Part", { Anchored = true, CanCollide = false, Transparency = 1, Size = Vector3.one * 3,
 		CFrame = CFrame.new(pos) }, world)
 	local bb = make("BillboardGui", { Size = UDim2.fromScale(2.5, 2.5), LightInfluence = 0 }, p)
 	if id == "comic" then
-		text(bb, UDim2.new(), UDim2.fromScale(1, 1), "COMIC", 14).TextScaled = true
+		local n = math.random(0, 17)
+		image(bb, "ComicSheet.png", UDim2.new(), UDim2.fromScale(1, 1),
+			{ ImageRectSize = Vector2.new(32, 32), ImageRectOffset = Vector2.new(n // 4 * 32, n % 4 * 32) })
 	else
 		local it = ITEMS[id]
 		image(bb, IMG.items, UDim2.new(), UDim2.fromScale(1, 1),
@@ -709,9 +773,15 @@ local function pickup(pos, id)
 		{ StudsOffsetWorldSpace = Vector3.new(0, 0.6, 0) }):Play()
 	local click = make("ClickDetector", { MaxActivationDistance = 12, CursorIcon = asset(IMG.cursor) }, p)
 	click.MouseClick:Connect(function()
+		if dead then return end
+		local round = roundId
 		if id == "comic" then
 			comics += 1
-			if comics == TOTAL_COMICS then caption("All comics! You win!") end
+			if mode == "endless" and comics > record then
+				record = comics
+				pcall(function() writefile(FOLDER .. "endless_record.txt", tostring(record)) end)
+			end
+			if comics == goalComics then finish("All comics! You win!", round) end
 		else
 			local free
 			for i = 1, 5 do
@@ -722,29 +792,301 @@ local function pickup(pos, id)
 			slots[target] = id
 			if old then pickup(p.Position, old) end -- swap
 		end
+		local back = mode == "endless" and 8 or mode == "friends" and 3
+		if back then
+			task.delay(back, function()
+				if round == roundId then pickup(pos, id) end
+			end)
+		end
 		sound("grab")
 		p:Destroy()
 		refresh()
 	end)
 end
 
+local hint = text(gui, UDim2.new(0.2, 0, 0, 100), UDim2.new(0.6, 0, 0, 50), "", 24)
+
+local function tutorial(id)
+	local function hum() local h = getChar() return h end
+	local steps = {
+		{ "Walk around", function() return hum() and hum().MoveDirection.Magnitude > 0 end },
+		{ "Run (hold Shift, or tap RUN)", function() return running and hum() and hum().MoveDirection.Magnitude > 0 end },
+		{ "Grab an item (click or tap it)", function() return next(slots) ~= nil end },
+		{ "Pick its slot, then use it (E or USE)", function() return usedItem end },
+		{ "Now grab a comic", function() return comics > 0 end },
+	}
+	task.spawn(function()
+		for _, step in steps do
+			hint.Text = step[1]
+			repeat task.wait(0.2) until id ~= roundId or step[2]()
+			if id ~= roundId then return end
+		end
+		hint.Text = "Great! In a real game, don't let Foxo catch you."
+		task.wait(4)
+		local _, root = getChar()
+		if id == roundId and root then play(root) end
+	end)
+end
+
 local function newRound(root)
+	roundId += 1
+	local id = roundId
 	world:ClearAllChildren()
 	foxo, foxoImg = billboard(CFrame.new(), IMG.foxo, 6, 8.5)
 	foxoImg.ImageRectSize = Vector2.new(140, 200)
-	slots, puddles, lure = {}, {}, nil
+	slots, puddles, lure, clones = {}, {}, nil, {}
 	comics, hp, stamina, fast, stunned, slowed = 0, 100, 100, false, 0, 0
-	spawnFoxo(root)
+	spawning, failing, usedItem, hint.Text = false, false, false, ""
+	goalComics = mode == "endless" and math.huge or mode == "clones" and math.huge or TOTAL_COMICS
+	foxoOn = mode ~= "tutorial"
+	foxoButton.Text = foxoOn and "FOXO: ON" or "FOXO: OFF"
+	if foxoOn then spawnFoxo(root) end
 	dead = false
 	showFoxo()
+
+	local floor = ground(root.Position, 0) or floorAt(root.Position)
+	local function around(i, count, radius)
+		local a = i / count * math.pi * 2
+		local spot = floor + Vector3.new(math.cos(a) * radius, 0, math.sin(a) * radius)
+		return ground(spot, 3) or floorAt(spot)
+	end
 	local list = { "oos", "ext", "fire", "water", "clock", "rng", "mallet", "melodica" }
 	for i = 1, 16 do
-		local a = i / 16 * math.pi * 2
-		local r = i % 2 == 0 and 40 or 25
-		local pos = root.Position + Vector3.new(math.cos(a) * r, 0, math.sin(a) * r)
-		pickup(floorAt(pos) + Vector3.new(0, 2, 0), i % 2 == 0 and "comic" or list[(i + 1) // 2])
+		local isComic = i % 2 == 0
+		if isComic or mode ~= "speedy" then -- Speedy is just you, Foxo and the comics
+			pickup(around(i, 16, isComic and 40 or 25) + Vector3.new(0, 2, 0), isComic and "comic" or list[(i + 1) // 2])
+		end
+	end
+	if mode == "friends" then
+		slots = { "ext", "mallet", "water", "oos", "fire" }
+	end
+
+	if mode == "clones" then
+		for i = 1, 7 do addClone(around(i, 7, 55), id) end
+		survive = 120
+		task.spawn(function()
+			while survive > 0 do
+				task.wait(1)
+				if id ~= roundId or dead then return end
+				survive -= 1
+				refresh()
+			end
+			goalComics = 0 -- stops the Foxos
+			finish("You survived! You win!", id)
+		end)
+	elseif mode == "tutorial" then
+		tutorial(id)
 	end
 	refresh()
+end
+
+-- ========= THE BOOKS =========
+local ICONS = "ExtraBookSheet.png"
+-- name, icon column, icon row, mode id (none = not made yet), description
+local PAGES = {
+	{
+		{ "Tutorial", 1, 0, "tutorial", "Basics walkthrough for learning how to play." },
+		{ "Normal", 1, 2, "normal", "The opening stretch of the schoolhouse." },
+	},
+	{
+		{ "Math Madness", 0, 0 },
+		{ "Spelling Run", 1, 0 },
+		{ "Burger Stack", 2, 0 },
+		{ "Clone Chaos", 3, 0, "clones", "Survive against eight Foxo clones for 2 minutes." },
+		{ "Teacher Trouble", 0, 1 },
+		{ "Outdoors", 3, 1 },
+		{ "Power of Friendship", 0, 3, "friends", "Overpowered, chaotic extra mode. Endless stamina and items!" },
+	},
+	{
+		{ "Endless", 2, 2, "endless", "Nonstop comics and items until you're caught." },
+		{ "Speedy", 0, 2, "speedy", "High-speed one-on-one run with just you and Foxo." },
+		{ "Classic", 1, 2 },
+		{ "Double Wield", 1, 1 },
+		{ "Cosmic Wander", 2, 1 },
+		{ "Yoo?", 3, 2 },
+	},
+}
+
+local menu -- the open menu, if any
+
+-- waits until a mode is picked. Returns false if another menu replaced this one
+local function showMenu()
+	if menu then menu:Destroy() end
+	local screenGui = make("ScreenGui", { Name = "FoxoBook", IgnoreGuiInset = true, ResetOnSpawn = false,
+		DisplayOrder = 30 }, player.PlayerGui)
+	menu = screenGui
+	local back = make("Frame", { Size = UDim2.fromScale(1, 1), BorderSizePixel = 0,
+		BackgroundColor3 = Color3.fromRGB(255, 232, 50) }, screenGui)
+	make("TextButton", { Size = UDim2.fromOffset(0, 0), Text = "", Modal = true }, back) -- frees the mouse
+	-- everything below uses the book's own 480x360 pixels
+	local holder = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(480, 360), BackgroundTransparency = 1 }, back)
+	local scale = make("UIScale", {}, holder)
+	local function fit()
+		scale.Scale = math.min(screenGui.AbsoluteSize.X / 480, screenGui.AbsoluteSize.Y / 360)
+	end
+	screenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+	fit()
+
+	local books = {}
+	for _, color in { "Blue", "Yellow" } do
+		local sheets = {}
+		for i = 1, 3 do
+			sheets[i] = image(holder, "Book" .. color .. i .. ".png", UDim2.new(), UDim2.fromScale(1, 1),
+				{ ImageRectSize = Vector2.new(480, 360), ImageTransparency = 0.999 })
+		end
+		books[color] = sheets
+	end
+
+	local content, busy, page, chosen = nil, false, 1, nil
+	local function animateBook(color, opening)
+		for n = 0, 11 do
+			local k = opening and n or 11 - n
+			for i, sheet in books[color] do sheet.ImageTransparency = i == k // 4 + 1 and 0 or 0.999 end
+			books[color][k // 4 + 1].ImageRectOffset = Vector2.new(k % 2 * 480, k % 4 // 2 * 360)
+			task.wait(0.045)
+		end
+		if not opening then
+			for _, sheet in books[color] do sheet.ImageTransparency = 0.999 end
+		end
+	end
+
+	local function words(parent, x, y, w, h, str, size, color)
+		local label = text(parent, UDim2.fromOffset(x, y), UDim2.fromOffset(w, h), str, size)
+		label.TextColor3, label.TextStrokeTransparency = color or Color3.new(0, 0, 0), 1
+		label.ZIndex = 3
+		return label
+	end
+	local function picture(parent, x, y, w, h, sheet, rx, ry, rw, rh, color)
+		local b = make("ImageButton", { BackgroundTransparency = 1, Position = UDim2.fromOffset(x, y),
+			Size = UDim2.fromOffset(w, h), Image = asset(sheet), ImageRectOffset = Vector2.new(rx, ry),
+			ImageRectSize = Vector2.new(rw, rh), ImageColor3 = color or Color3.new(1, 1, 1), ZIndex = 3,
+			ResampleMode = Enum.ResamplerMode.Pixelated }, parent)
+		return b
+	end
+	local function fresh()
+		if content then content:Destroy() end
+		content = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 2 }, holder)
+		return content
+	end
+
+	local showCredits
+	local function showModes()
+		local c = fresh()
+		words(c, 270, 56, 195, 30, "Pick a mode!", 22)
+		local about = words(c, 274, 96, 186, 150, "", 18)
+		local playButton = picture(c, 350, 268, 104, 37, "BookArrowSheet.png", 0, 21, 78, 28)
+		playButton.ImageTransparency = 0.6
+		local picked
+		for i, entry in PAGES[page] do
+			local y = 52 + (i - 1) * 32
+			local row = make("TextButton", { Position = UDim2.fromOffset(18, y), Size = UDim2.fromOffset(198, 31),
+				Text = "", BackgroundColor3 = Color3.fromRGB(200, 200, 200), BackgroundTransparency = 1,
+				BorderSizePixel = 0, ZIndex = 3 }, c)
+			local icon = picture(row, 0, 0, 31, 31, ICONS, entry[2] * 32, entry[3] * 32, 32, 32)
+			local label = words(row, 33, 0, 165, 31, entry[1], 19)
+			label.TextXAlignment, label.TextScaled = Enum.TextXAlignment.Left, true
+			make("UITextSizeConstraint", { MaxTextSize = 19 }, label)
+			local function choose()
+				for _, other in c:GetChildren() do
+					if other:IsA("TextButton") then other.BackgroundTransparency = 1 end
+				end
+				row.BackgroundTransparency = 0.5
+				picked = entry[4]
+				about.Text = entry[1] .. "\n\n" .. (entry[5] or "Coming soon!")
+				playButton.ImageTransparency = picked and 0 or 0.6
+			end
+			row.Activated:Connect(choose)
+			icon.Activated:Connect(choose)
+		end
+		playButton.Activated:Connect(function()
+			if picked then chosen = picked end
+		end)
+		local function turn(step)
+			page = math.clamp(page + step, 1, #PAGES)
+			showModes()
+		end
+		if page > 1 then
+			picture(c, 24, 281, 20, 33, "BookArrowSheet.png", 0, 0, 12, 20, Color3.fromRGB(40, 150, 255))
+				.Activated:Connect(function() turn(-1) end)
+		end
+		if page < #PAGES then
+			picture(c, 188, 281, 20, 33, "BookArrowSheet.png", 12, 0, 12, 20, Color3.fromRGB(40, 190, 40))
+				.Activated:Connect(function() turn(1) end)
+		end
+		local credits = button(c, UDim2.fromOffset(274, 274), UDim2.fromOffset(68, 28), "CREDITS", function()
+			if busy then return end
+			busy = true
+			fresh()
+			animateBook("Blue", false)
+			animateBook("Yellow", true)
+			busy = false
+			showCredits()
+		end)
+		credits.ZIndex, credits.TextSize = 3, 12
+	end
+
+	function showCredits()
+		local c = fresh()
+		words(c, 268, 56, 195, 30, "Credits", 26)
+		local window = make("Frame", { Position = UDim2.fromOffset(24, 54), Size = UDim2.fromOffset(190, 256),
+			BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 3 }, c)
+		local roll = words(window, 0, 256, 190, 300,
+			"Original game by\nBasically Games\n\n\n\nFoxo's Fun Schoolhouse\nby Nicec00lkid and jinx\n\n\n\nThanks for playing!",
+			20, Color3.new(1, 1, 1))
+		roll.TextYAlignment = Enum.TextYAlignment.Top
+		task.spawn(function()
+			while roll.Parent do
+				local y = roll.Position.Y.Offset - task.wait() * 32
+				roll.Position = UDim2.fromOffset(0, y < -300 and 256 or y)
+			end
+		end)
+		picture(c, 272, 278, 20, 33, "BookArrowSheet.png", 0, 0, 12, 20, Color3.fromRGB(40, 150, 255))
+			.Activated:Connect(function()
+				if busy then return end
+				busy = true
+				fresh()
+				animateBook("Yellow", false)
+				animateBook("Blue", true)
+				busy = false
+				showModes()
+			end)
+	end
+
+	busy = true
+	animateBook("Blue", true)
+	busy = false
+	showModes()
+
+	while not chosen and menu == screenGui and screenGui.Parent do task.wait() end
+	if menu ~= screenGui then return false end
+	mode = chosen or "normal"
+	fresh()
+	animateBook("Blue", false)
+	local cover = dither(screenGui, Color3.new(0, 0, 0), 5)
+	for i = 1, 14 do setDither(cover, i / 14) task.wait(0.02) end
+	back:Destroy()
+	task.spawn(function()
+		for i = 13, 0, -1 do setDither(cover, i / 14) task.wait(0.03) end
+		screenGui:Destroy()
+		if menu == screenGui then menu = nil end
+	end)
+	return menu == screenGui
+end
+
+function play(root)
+	dead, running, looking = true, false, false
+	roundId += 1
+	world:ClearAllChildren()
+	clones, hint.Text = {}, ""
+	root.Anchored = true
+	gui.Enabled = false
+	player.CameraMode = Enum.CameraMode.Classic
+	if not showMenu() or not root.Parent then return end
+	root.Anchored = false
+	gui.Enabled = true
+	player.CameraMode = Enum.CameraMode.LockFirstPerson
+	newRound(root)
 end
 
 -- ========= MUSIC PLAYER =========
@@ -783,10 +1125,9 @@ local function toggleMusic() mp.Visible = not mp.Visible end
 button(gui, UDim2.new(0.5, -85, 0, 12), UDim2.fromOffset(70, 30), "MUSIC", toggleMusic)
 
 -- ========= FOXO TOGGLE =========
-local foxoButton
 local function toggleFoxo()
 	local _, root = getChar()
-	if not root or dead then return end
+	if not root or dead or mode == "tutorial" then return end
 	foxoOn = not foxoOn
 	if foxoOn then
 		spawnFoxo(root)
@@ -875,21 +1216,34 @@ RunService.Heartbeat:Connect(function(dt)
 	if not hum or dead then return end
 	local moving = hum.MoveDirection.Magnitude > 0
 	local sprint = running and moving and stamina > 0
-	if sprint then
+	if sprint and mode ~= "friends" then
 		stamina = math.max(0, stamina - 20 * dt)
 	elseif not moving and stamina < 100 then
 		stamina = math.min(100, stamina + 15 * dt)
 	end
-	hum.WalkSpeed = sprint and 26 or 16
+	if mode == "speedy" then
+		hum.WalkSpeed = sprint and 34 or 24
+	else
+		hum.WalkSpeed = sprint and 26 or 16
+	end
 	setStamina(stamina / 100)
 
-	if foxoOn and not spawning and comics < TOTAL_COMICS and os.clock() > stunned and os.clock() - lastHit > 2
-		and (foxo.Position - root.Position).Magnitude < 5 then
+	local catcher
+	if foxoOn and not spawning and comics < goalComics then
+		for _, body in foxes() do
+			if (body.Position - root.Position).Magnitude < 5 then
+				catcher = body
+				break
+			end
+		end
+	end
+	if catcher and os.clock() > stunned and os.clock() - lastHit > 2 then
 		lastHit, hp = os.clock(), hp - DAMAGE
 		caption("Ouch!")
 		if hp <= 0 then
 			hpHolder.Visible = true
 			setHp(0)
+			foxo = catcher -- the one that caught you does the jumpscare
 			jumpscare(hum, root)
 			return
 		end
@@ -906,7 +1260,6 @@ local function start(char)
 	task.wait(1)
 	camera.CameraType = Enum.CameraType.Custom
 	camera.CameraSubject = char:FindFirstChildOfClass("Humanoid")
-	player.CameraMode = Enum.CameraMode.LockFirstPerson
 	pcall(function()
 		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)
 		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
@@ -919,7 +1272,7 @@ local function start(char)
 		hum.CameraOffset = Vector3.new(0, math.clamp(3.8 - eyeNow, -2.5, 0), 0)
 	end
 	camera.FieldOfView = 65
-	newRound(root)
+	play(root)
 end
 player.CharacterAdded:Connect(start)
 if player.Character then task.spawn(start, player.Character) end
