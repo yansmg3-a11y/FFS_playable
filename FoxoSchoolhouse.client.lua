@@ -167,6 +167,67 @@ local function sound(name)
 	Debris:AddItem(s, 10)
 end
 
+-- ========= NICEC00LKIDD INTRO =========
+-- plays once before the game starts. Times are seconds into nckGames.wav
+do
+	local CELL_W, CELL_H, CROP_X, CROP_Y = 460, 325, 22, 0
+	-- when each picture appears (19 pictures, the flash is number 17)
+	local TIMES = { 0.03, 0.33, 0.63, 0.86, 1.16, 1.53, 1.87, 2.02, 2.36, 2.66, 3.00, 3.23,
+		3.34, 3.56, 3.71, 3.86, 4.05, 4.65, 4.73 }
+	local FLASH, FLASH_END = 4.05, 4.73
+	local FADE, FADE_END = 5.45, 5.95
+
+	local intro = make("ScreenGui", { Name = "NckIntro", IgnoreGuiInset = true, ResetOnSpawn = false,
+		DisplayOrder = 100 }, player.PlayerGui)
+	local back = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0),
+		BorderSizePixel = 0, Active = true }, intro)
+	local screen = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 }, back)
+	make("UIAspectRatioConstraint", { AspectRatio = 4 / 3 }, screen)
+
+	local sheets, ready = {}, true
+	for i = 1, 4 do
+		sheets[i] = image(screen, "NckIntro" .. i .. ".png", UDim2.fromScale(CROP_X / 480, CROP_Y / 360),
+			UDim2.fromScale(CELL_W / 480, CELL_H / 360),
+			{ ImageRectSize = Vector2.new(CELL_W, CELL_H), ImageTransparency = 0.999 })
+		ready = ready and sheets[i].Image ~= ""
+	end
+	local flash = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 2 }, screen)
+	local cover = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0),
+		BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 3 }, screen)
+
+	local music = make("Sound", { SoundId = asset("nckGames.wav"), Volume = 1 }, intro)
+
+	if ready and music.SoundId ~= "" then
+		pcall(function()
+			game:GetService("ContentProvider"):PreloadAsync({ sheets[1], sheets[2], sheets[3], sheets[4], music })
+		end)
+		local limit = os.clock() + 5
+		while not music.IsLoaded and os.clock() < limit do task.wait() end
+
+		music:Play()
+		local began, shown = os.clock(), 0
+		repeat
+			local t = os.clock() - began
+			while shown < #TIMES and t >= TIMES[shown + 1] do
+				shown += 1
+				local k = shown - 1
+				for i, s in sheets do s.ImageTransparency = i == k // 6 + 1 and 0 or 0.999 end
+				sheets[k // 6 + 1].ImageRectOffset = Vector2.new(k % 2 * CELL_W, k % 6 // 2 * CELL_H)
+			end
+			if t >= FLASH and t < FLASH_END then
+				flash.BackgroundTransparency = 0.52 + 0.48 * (t - FLASH) / (FLASH_END - FLASH)
+			else
+				flash.BackgroundTransparency = 1
+			end
+			cover.BackgroundTransparency = 1 - math.clamp((t - FADE) / (FADE_END - FADE), 0, 1)
+			RunService.RenderStepped:Wait()
+		until t >= FADE_END + 0.2
+	end
+	intro:Destroy()
+end
+
 local captions = make("Frame", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 1),
 	Position = UDim2.new(0.5, 0, 0.82, 0), Size = UDim2.fromOffset(260, 150) }, gui)
 make("UIListLayout", { VerticalAlignment = Enum.VerticalAlignment.Bottom,
