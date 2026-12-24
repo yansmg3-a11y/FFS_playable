@@ -45,7 +45,7 @@ local IMG = {
 	spark = "Particle_ExplosionSparkSheet.png",
 }
 local SFX = { splash = "sfx_WaterSplash.wav", slap = "Foxo_Slap.wav", spray = "", scream = "Foxo_Scream.wav",
-	teleport = "sfx_Teleport.wav", fail = "sfx_TeleportFail.wav", loud = "Foxo_Loud.wav", grab = "",
+	teleport = "sfx_Teleport.wav", fail = "sfx_TeleportFail.wav", loud = "Foxo_Loud.wav", revGrab = "Rev_RAA_0.wav", revWarn = "Rev_Liberty_0.wav", grab = "",
 	mallet = "", clock = "", melodica = "" }
 local SONGS = {
 	{ name = "Trail Intro", id = "trailIntro.wav" },
@@ -268,12 +268,20 @@ local function place(c, info)
 	info.scale.Scale = math.clamp(1.6 - offset.Magnitude / 60, 0.5, 1.5) -- close = big
 end
 
+-- the soft "keyboard" shape behind words
+local function fadeBox(parent, position, size, str, textSize)
+	local box = image(parent, "KeyboardFade.png", position, size,
+		{ ScaleType = Enum.ScaleType.Slice, SliceCenter = Rect.new(40, 40, 252, 102), SliceScale = 0.35 })
+	local label = text(box, UDim2.new(0, 8, 0, 0), UDim2.new(1, -16, 1, 0), str, textSize)
+	label.TextWrapped = true
+	return box, label
+end
+
 -- source: a Vector3, or a function that returns one. Leave it out for your own sounds
 local function caption(str, source)
 	local parent = source and gui or captions
-	local c = text(parent, UDim2.new(), UDim2.fromOffset(180, 28), str, 20)
-	if str == "*SLAP*" then c.TextColor3 = Color3.fromRGB(255, 210, 40) end
-	c.BackgroundTransparency, c.BackgroundColor3 = 0.4, Color3.new(0, 0, 0)
+	local c, label = fadeBox(parent, UDim2.new(), UDim2.fromOffset(200, 36), str, 20)
+	if str == "*SLAP*" then label.TextColor3 = Color3.fromRGB(255, 210, 40) end
 	if source then
 		c.AnchorPoint = Vector2.new(0.5, 0.5)
 		local point = type(source) == "function" and source or function() return source end
@@ -442,18 +450,53 @@ local function showFoxo()
 end
 
 -- follows a path for "left" studs without leaving the floor, returns the new floor position
+-- is there a wall between two floor spots?
+local function wall(a, b)
+	local ignore = { world }
+	for _, other in Players:GetPlayers() do
+		if other.Character then table.insert(ignore, other.Character) end
+	end
+	local p = RaycastParams.new()
+	p.FilterDescendantsInstances = ignore
+	p.RespectCanCollide = true
+	local from = a + Vector3.new(0, 3.2, 0)
+	return workspace:Raycast(from, b + Vector3.new(0, 3.2, 0) - from, p) ~= nil
+end
+
+-- floor spots leading to the goal. If no path is found (wide open places), head straight there
+local function pointsTo(route, from, goal)
+	local target = ground(goal, 0) or goal
+	route:ComputeAsync(from, target)
+	local points = {}
+	if route.Status == Enum.PathStatus.Success then
+		for _, waypoint in route:GetWaypoints() do table.insert(points, waypoint.Position) end
+	end
+	if #points < 2 then points = { from, target } end
+	return points
+end
+
+-- one small step toward a spot, going around things if needed. nil if completely blocked
+local function stepToward(here, spot, step)
+	local flat = (spot - here) * Vector3.new(1, 0, 1)
+	for _, turn in { 0, 40, -40, 80, -80 } do
+		local dir = CFrame.Angles(0, math.rad(turn), 0):VectorToWorldSpace(flat.Unit)
+		local nextPos = ground(here + dir * step, 3)
+		if nextPos and not wet(nextPos) and not wall(here, nextPos) then return nextPos end
+	end
+end
+
+-- follows a path for "left" studs without leaving the floor, returns the new floor position
 local function walk(body, route, goal, left)
 	local feet = body.Position - Vector3.new(0, 4.25, 0)
 	local here = ground(feet, 2.5) or feet
-	route:ComputeAsync(here, ground(goal, 0) or goal)
-	local points = route.Status == Enum.PathStatus.Success and route:GetWaypoints() or {}
+	local points = pointsTo(route, here, goal)
 	for i = 2, #points do
 		while left > 0 do
-			local flat = (points[i].Position - here) * Vector3.new(1, 0, 1)
-			if flat.Magnitude < 0.1 then break end
+			local flat = (points[i] - here) * Vector3.new(1, 0, 1)
+			if flat.Magnitude < 0.5 then break end
 			local step = math.min(2, left, flat.Magnitude)
-			local nextPos = ground(here + flat.Unit * step, 2.5)
-			if not nextPos or wet(nextPos) then return here end
+			local nextPos = stepToward(here, points[i], step)
+			if not nextPos then return here end
 			here, left = nextPos, left - step
 		end
 		if left <= 0 then break end
@@ -548,6 +591,7 @@ local function spawnFoxo(root)
 	end)
 end
 
+local stuck = 0
 task.spawn(function()
 	while true do
 		local interval = math.max(0.35, 1.2 - comics * 0.1)
@@ -573,6 +617,13 @@ task.spawn(function()
 		end
 		local left = (goal - foxo.Position).Magnitude > 90 and 16 or 6 -- big bounce when far
 		local here = walk(foxo, path, goal, left)
+		-- still stuck after a few tries? teleport out of it
+		if (here - (foxo.Position - Vector3.new(0, 4.25, 0))).Magnitude < 0.5 then stuck += 1 else stuck = 0 end
+		if stuck >= 4 and not dead and foxoOn then
+			stuck = 0
+			teleport(root)
+			continue
+		end
 		if dead or spawning or not foxoOn or os.clock() < stunned then continue end
 		TweenService:Create(foxo, TweenInfo.new(0.15), { CFrame = CFrame.new(here + Vector3.new(0, 4.25, 0)) }):Play()
 		caption("*SLAP*", foxoSpot)
@@ -733,12 +784,14 @@ function use.rng(root)
 	use[pool[math.random(#pool)]](root)
 end
 
+local carried, naughtyAt, safeUntil = false, -10, 0
+
 local function useSelected()
 	local _, root = getChar()
 	local id = slots[selected]
-	if root and id and not dead then
+	if root and id and not dead and not carried then
 		slots[selected] = nil
-		usedItem = true
+		usedItem, naughtyAt = true, os.clock()
 		refresh()
 		use[id](root)
 	end
@@ -760,6 +813,8 @@ local function finish(message, id)
 	end)
 end
 
+local pickups = {} -- part -> function that picks it up (for controllers)
+
 local function pickup(pos, id)
 	local p = make("Part", { Anchored = true, CanCollide = false, Transparency = 1, Size = Vector3.one * 3,
 		CFrame = CFrame.new(pos) }, world)
@@ -776,8 +831,9 @@ local function pickup(pos, id)
 	TweenService:Create(bb, TweenInfo.new(1, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
 		{ StudsOffsetWorldSpace = Vector3.new(0, 0.6, 0) }):Play()
 	local click = make("ClickDetector", { MaxActivationDistance = 12, CursorIcon = asset(IMG.cursor) }, p)
-	click.MouseClick:Connect(function()
-		if dead then return end
+	local function take()
+		if dead or carried or not p.Parent then return end
+		pickups[p] = nil
 		local round = roundId
 		if id == "comic" then
 			comics += 1
@@ -805,7 +861,9 @@ local function pickup(pos, id)
 		sound("grab")
 		p:Destroy()
 		refresh()
-	end)
+	end
+	click.MouseClick:Connect(take)
+	pickups[p] = take
 end
 
 local hint = text(gui, UDim2.new(0.2, 0, 0, 100), UDim2.new(0.6, 0, 0, 50), "", 24)
@@ -830,6 +888,179 @@ local function tutorial(id)
 		while paused do task.wait(0.2) end
 		local _, root = getChar()
 		if id == roundId and root then lobby(root) end
+	end)
+end
+
+-- ========= REV (Power of Friendship) =========
+-- walks around. Break a rule where he can see it and he runs off with you
+local REV_SCALE = 7.6 / 237 -- studs per picture pixel
+local REV = { -- file, cell width, cell height, where the feet are inside a cell
+	stand = { "RevStand.png", 240, 260, 253 },
+	lecture = { "RevEnd.png", 240, 260, 253 },
+	main = { "RevMain.png", 256, 256, 249 },
+}
+
+local function startRev(root, id)
+	local up = Vector3.new(0, 1, 0)
+	local floor = ground(root.Position, 0) or floorAt(root.Position)
+	local here = ground(floor + root.CFrame.LookVector * 25, 3) or floor
+	local facing = -root.CFrame.LookVector
+	local body, img = billboard(CFrame.new(here), REV.stand[1], 7, 8)
+	local bb = body:FindFirstChildOfClass("BillboardGui")
+	local route = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 6, AgentCanJump = false })
+
+	-- shows one picture and keeps his feet on the floor
+	local function show(sheet, cell)
+		local info = REV[sheet]
+		img.Image = asset(info[1])
+		img.ImageRectSize = Vector2.new(info[2], info[3])
+		img.ImageRectOffset = Vector2.new(cell % 4 * info[2], cell // 4 * info[3])
+		bb.Size = UDim2.fromScale(info[2] * REV_SCALE, info[3] * REV_SCALE)
+		body.CFrame = CFrame.new(here + up * (info[4] - info[3] / 2) * REV_SCALE)
+	end
+
+	-- which of the 8 sides of him the camera sees (0 = front, 4 = back)
+	local function side()
+		local toCam = (camera.CFrame.Position - here) * Vector3.new(1, 0, 1)
+		if toCam.Magnitude < 0.1 then return 0 end
+		toCam = toCam.Unit
+		local right = (-toCam):Cross(up)
+		return math.round(math.atan2(facing:Dot(right), facing:Dot(toCam)) / (math.pi / 4)) % 8
+	end
+
+	local function sees(target)
+		local offset = target.Position - (here + up * 5)
+		if offset.Magnitude > 45 then return false end
+		local flat = offset * Vector3.new(1, 0, 1)
+		if flat.Magnitude > 8 and facing:Dot(flat.Unit) < -0.2 then return false end -- behind his back
+		local ignore = { world }
+		for _, other in Players:GetPlayers() do
+			if other.Character then table.insert(ignore, other.Character) end
+		end
+		local p = RaycastParams.new()
+		p.FilterDescendantsInstances = ignore
+		p.RespectCanCollide = true
+		return workspace:Raycast(here + up * 5, offset, p) == nil
+	end
+
+	local function length(points)
+		local total = 0
+		for i = 2, #points do total += (points[i] - points[i - 1]).Magnitude end
+		return total
+	end
+	local function along(points, distance)
+		for i = 2, #points do
+			local part = points[i] - points[i - 1]
+			if distance <= part.Magnitude and part.Magnitude > 0 then
+				return points[i - 1] + part.Unit * distance
+			end
+			distance -= part.Magnitude
+		end
+		return points[#points]
+	end
+
+	-- a random place far enough away that there is a real path to
+	local function farSpot()
+		for _ = 1, 16 do
+			local a = math.random() * math.pi * 2
+			local spot = ground(here + Vector3.new(math.cos(a), 0, math.sin(a)) * math.random(40, 80), 6)
+			if spot and not wet(spot) and math.abs(spot.Y - here.Y) < 8 then
+				local points = pointsTo(route, here, spot)
+				if route.Status == Enum.PathStatus.Success and #points > 2 then return points end
+			end
+		end
+	end
+
+	local function grab(reason)
+		carried, running, looking = true, false, false
+		local height = root.Position.Y - (ground(root.Position, 0) or here).Y
+		root.Anchored = true
+		camera.CameraType = Enum.CameraType.Scriptable
+		local subtitle = fadeBox(gui, UDim2.new(0.5, -190, 0.7, 0), UDim2.fromOffset(380, 64),
+			"Rev: " .. reason .. " Come with me!", 20)
+		sound("revGrab")
+
+		local function view()
+			camera.CFrame = CFrame.lookAt(root.Position + up * 1.5 + eyeOffset, here + up * 5)
+		end
+
+		-- you go in front, he runs behind with his arms out, holding on
+		local points = farSpot()
+		if points then
+			local total, done = length(points), 0
+			while done < total - 5 and id == roundId do
+				done = math.min(total - 5, done + 38 * RunService.RenderStepped:Wait())
+				local nextPos = along(points, done)
+				local you = along(points, done + 5)
+				local move = (you - nextPos) * Vector3.new(1, 0, 1)
+				if move.Magnitude > 0.1 then facing = move.Unit end
+				here = nextPos
+				root.CFrame = CFrame.lookAt(you + up * height, here + up * height)
+				show("main", 5 + math.floor(os.clock() * 12) % 5)
+				view()
+			end
+		end
+
+		if id == roundId then
+			subtitle:FindFirstChildOfClass("TextLabel").Text = "Rev: Stay right there. No running, and no causing trouble!"
+			sound("revWarn")
+			facing = ((root.Position - here) * Vector3.new(1, 0, 1)).Unit
+			local untilTime = os.clock() + 4
+			while os.clock() < untilTime and id == roundId do
+				show("lecture", side())
+				view()
+				RunService.RenderStepped:Wait()
+			end
+		end
+
+		subtitle:Destroy()
+		camera.CameraType = Enum.CameraType.Custom
+		carried, safeUntil = false, os.clock() + 4
+		if id == roundId then root.Anchored = false end
+	end
+
+	task.spawn(function()
+		local points, done, nextPath = nil, 0, 0
+		local ranFor, rest = 0, 0
+		while id == roundId and body.Parent do
+			local dt = RunService.RenderStepped:Wait()
+			if dead then continue end
+
+			local hum = getChar()
+			local sprinting = running and hum and hum.MoveDirection.Magnitude > 0
+			ranFor = sprinting and ranFor + dt or 0
+			if os.clock() > rest and (ranFor > 0.6 or os.clock() - naughtyAt < 1) and sees(root) then
+				grab(ranFor > 0.6 and "No running!" or "No causing trouble!")
+				ranFor, rest, points, naughtyAt = 0, os.clock() + 8, nil, -10
+				continue
+			end
+
+			-- wander
+			if (not points or done >= length(points)) and os.clock() > nextPath then
+				nextPath = os.clock() + 1
+				points, done = farSpot(), 0
+			end
+			local walking = false
+			if points and done < length(points) then
+				done += 7 * dt
+				local spot = along(points, done)
+				local move = (spot - here) * Vector3.new(1, 0, 1)
+				if move.Magnitude > 0.05 then
+					facing, walking = move.Unit, true
+					here = ground(spot, 3) or here
+				end
+			end
+			local view = side()
+			if walking and view == 0 then
+				show("main", math.floor(os.clock() * 8) % 5)
+			else
+				show("stand", view)
+			end
+		end
+		if carried then
+			carried = false
+			camera.CameraType = Enum.CameraType.Custom
+		end
 	end)
 end
 
@@ -865,6 +1096,8 @@ local function newRound(root)
 	end
 	if mode == "friends" then
 		slots = { "ext", "mallet", "water", "oos", "fire" }
+		carried, naughtyAt = false, -10
+		startRev(root, id)
 	end
 
 	if mode == "clones" then
@@ -903,7 +1136,7 @@ local PAGES = {
 		{ "Clone Chaos", 3, 0, "clones", "Survive against eight Foxo clones for 2 minutes." },
 		{ "Teacher Trouble", 0, 1 },
 		{ "Outdoors", 3, 1 },
-		{ "Power of Friendship", 0, 3, "friends", "Overpowered, chaotic extra mode. Endless stamina and items!" },
+		{ "Power of Friendship", 0, 3, "friends", "Overpowered chaos: endless stamina and items. But watch out for Rev's rules!" },
 	},
 	{
 		{ "Endless", 2, 2, "endless", "Nonstop comics and items until you're caught." },
@@ -1015,6 +1248,7 @@ local function showMenu()
 				playButton.ImageTransparency = picked and 0 or 0.6
 			end
 			row.Activated:Connect(choose)
+			if i == 1 and UIS.GamepadEnabled then game:GetService("GuiService").SelectedObject = row end
 			icon.Activated:Connect(choose)
 		end
 		playButton.Activated:Connect(function()
@@ -1123,7 +1357,7 @@ end
 
 local function openBook()
 	local _, root = getChar()
-	if root and not dead then play(root) end
+	if root and not dead and not carried then play(root) end
 end
 
 -- same HUD and controls as the game, but no Foxo, items or comics
@@ -1152,6 +1386,57 @@ bookButton = button(gui, UDim2.new(0.5, -50, 0, 48), UDim2.fromOffset(100, 28),
 UIS.InputBegan:Connect(function(input, processed)
 	if processed or input.KeyCode ~= Enum.KeyCode.B then return end
 	if menuClose then menuClose() else openBook() end
+end)
+
+-- ========= XBOX CONTROLLER =========
+-- LT use, RT pick up, X hold to run, Y hold to look back, B run on/off
+-- LB/RB change item slot, D-pad up opens and closes the book
+local function pickUpNearest()
+	local _, root = getChar()
+	if not root then return end
+	local best, bestScore
+	for part, take in pickups do
+		if not part.Parent then
+			pickups[part] = nil
+		else
+			local offset = part.Position - camera.CFrame.Position
+			local facing = camera.CFrame.LookVector:Dot(offset.Unit)
+			if (part.Position - root.Position).Magnitude < 12 and facing > 0.5 and (not best or facing > bestScore) then
+				best, bestScore = take, facing
+			end
+		end
+	end
+	if best then best() end
+end
+
+UIS.InputBegan:Connect(function(input)
+	local key = input.KeyCode
+	if key == Enum.KeyCode.DPadUp then
+		if menuClose then menuClose() else openBook() end
+		return
+	end
+	if dead or carried then return end
+	if key == Enum.KeyCode.ButtonL2 then
+		useSelected()
+	elseif key == Enum.KeyCode.ButtonR2 then
+		pickUpNearest()
+	elseif key == Enum.KeyCode.ButtonX then
+		running = true
+	elseif key == Enum.KeyCode.ButtonB then
+		running = not running
+	elseif key == Enum.KeyCode.ButtonY then
+		looking = true
+	elseif key == Enum.KeyCode.ButtonL1 or key == Enum.KeyCode.ButtonR1 then
+		selected = (selected - 1 + (key == Enum.KeyCode.ButtonR1 and 1 or -1)) % 5 + 1
+		refresh()
+	end
+end)
+UIS.InputEnded:Connect(function(input)
+	if input.KeyCode == Enum.KeyCode.ButtonX then
+		running = false
+	elseif input.KeyCode == Enum.KeyCode.ButtonY then
+		looking = false
+	end
 end)
 
 -- ========= MUSIC PLAYER =========
@@ -1278,7 +1563,7 @@ RunService.Heartbeat:Connect(function(dt)
 		and Vector2.new(math.floor(os.clock() * 10) % 4 * 140, math.clamp(math.floor(music.PlaybackLoudness / 120), 0, 3) * 102)
 		or Vector2.zero
 	local hum, root = getChar()
-	if not hum or dead then return end
+	if not hum or dead or carried then return end
 	local moving = hum.MoveDirection.Magnitude > 0
 	local sprint = running and moving and stamina > 0
 	if sprint and mode ~= "friends" then
@@ -1302,7 +1587,7 @@ RunService.Heartbeat:Connect(function(dt)
 			end
 		end
 	end
-	if catcher and os.clock() > stunned and os.clock() - lastHit > 2 then
+	if catcher and os.clock() > safeUntil and os.clock() > stunned and os.clock() - lastHit > 2 then
 		lastHit, hp = os.clock(), hp - DAMAGE
 		caption("Ouch!")
 		if hp <= 0 then
