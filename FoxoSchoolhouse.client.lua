@@ -46,7 +46,9 @@ local IMG = {
 }
 local SFX = { splash = "sfx_WaterSplash.wav", slap = "Foxo_Slap.wav", spray = "", scream = "Foxo_Scream.wav",
 	teleport = "sfx_Teleport.wav", fail = "sfx_TeleportFail.wav", loud = "Foxo_Loud.wav", revGrab = "Rev_RAA_0.wav", revWarn = "Rev_Liberty_0.wav", grab = "",
-	mallet = "", clock = "", melodica = "" }
+	mallet = "", clock = "", melodica = "",
+	niceHey = "Nice_Hey0.wav", niceHey2 = "Nice_Hey2.wav", niceClick = "Nice_ClickOn.wav", niceAngry = "Nice_Angry3.wav",
+	niceScream0 = "Nice_Scream0.wav", niceScream1 = "Nice_Scream1.wav", niceWin = "Nice_Win0.wav" }
 local SONGS = {
 	{ name = "Trail Intro", id = "trailIntro.wav" },
 	{ name = "Trail", id = "trail.wav" },
@@ -1549,6 +1551,164 @@ local function startRev(root, id)
 	end)
 end
 
+-- ========= NICEC00LKID (Power of Friendship) =========
+local function startNice(root, id)
+	local here = schoolOn and randomSchoolSpot(root.Position, 40) or spotNear(root, -35) or floorAt(root.Position)
+	local body, img = billboard(CFrame.new(here + Vector3.new(0, 3.5, 0)), "Nice_MainSheet_roblox.png", 5.5, 7)
+	local route = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 6 })
+	local function show(file, index, columns)
+		img.Image = asset(file)
+		img.ImageRectSize = Vector2.new(200, 256)
+		img.ImageRectOffset = Vector2.new(index % columns * 200, index // columns * 256)
+	end
+	local function main(i) show("Nice_MainSheet_roblox.png", i, 5) end
+	local function spot() return body.Position end
+	local function over() return id ~= roundId or not body.Parent end
+
+	local function sees(target)
+		local eye = here + Vector3.new(0, 4, 0)
+		local offset = target.Position - eye
+		if offset.Magnitude > 60 then return false end
+		local ignore = { world }
+		for _, other in Players:GetPlayers() do
+			if other.Character then table.insert(ignore, other.Character) end
+		end
+		local params = RaycastParams.new()
+		params.FilterDescendantsInstances, params.RespectCanCollide = ignore, true
+		return workspace:Raycast(eye, offset, params) == nil
+	end
+
+	local SHAPES = { "Circle", "Square", "Diamond", "Rectangle" }
+
+	-- returns true (right shape), false (3 mistakes) or nil (interrupted)
+	local function quiz()
+		local panel = make("Frame", { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -40),
+			Size = UDim2.fromOffset(300, 150), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.3 }, gui)
+		make("TextButton", { Size = UDim2.new(), Text = "", Modal = true }, panel) -- frees the mouse on PC
+		local ask = text(panel, UDim2.fromOffset(0, 4), UDim2.new(1, 0, 0, 30), "", 22)
+		local timer = make("Frame", { Position = UDim2.fromOffset(10, 136), BorderSizePixel = 0,
+			BackgroundColor3 = Color3.fromRGB(255, 150, 0) }, panel)
+		local mistakes, result = 0, nil
+
+		while mistakes < 3 and result == nil do
+			local order = table.clone(SHAPES)
+			for i = 4, 2, -1 do
+				local j = math.random(i)
+				order[i], order[j] = order[j], order[i]
+			end
+			local wanted, picked = order[math.random(3)], nil
+			ask.Text = "Click on the " .. wanted .. "!"
+			sound("niceClick")
+			local buttons = {}
+			for i = 1, 3 do
+				local b = make("TextButton", { Text = "", BackgroundTransparency = 1,
+					Position = UDim2.fromOffset(20 + (i - 1) * 95, 46), Size = UDim2.fromOffset(70, 70) }, panel)
+				local shape = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+					Size = UDim2.fromOffset(50, 50), BackgroundColor3 = Color3.fromRGB(230, 30, 30), BorderSizePixel = 0 }, b)
+				if order[i] == "Circle" then make("UICorner", { CornerRadius = UDim.new(1, 0) }, shape)
+				elseif order[i] == "Diamond" then shape.Size, shape.Rotation = UDim2.fromOffset(42, 42), 45
+				elseif order[i] == "Rectangle" then shape.Size = UDim2.fromOffset(70, 34) end
+				b.Activated:Connect(function() picked = picked or order[i] end)
+				table.insert(buttons, b)
+			end
+			if UIS.GamepadEnabled then game:GetService("GuiService").SelectedObject = buttons[1] end
+
+			local start = os.clock()
+			while not picked and os.clock() - start < 5 do
+				if over() or dead or paused then
+					panel:Destroy()
+					return nil
+				end
+				local used = (os.clock() - start) / 5
+				timer.Size = UDim2.fromOffset(280 * (1 - used), 6)
+				safeUntil = os.clock() + 1 -- Foxo cannot get you mid-question
+				-- his face slowly gets angrier as time runs out
+				show("Nice_OutcomeSheet.png", math.min(3, mistakes + math.floor(used * 2)), 4)
+				task.wait()
+			end
+			for _, b in buttons do b:Destroy() end
+
+			if picked == wanted then
+				result = true
+			else
+				mistakes += 1
+				show("Nice_OutcomeSheet.png", mistakes, 4)
+				caption(picked and "Nicec00lkid: Wrong!" or "Nicec00lkid: Too slow!", spot)
+				sound("niceAngry")
+				task.wait(1.2)
+			end
+		end
+		panel:Destroy()
+		return result == true
+	end
+
+	task.spawn(function()
+		local points, target, nextPath, rest = nil, nil, 0, os.clock() + 8
+		while not over() do
+			local dt = task.wait()
+			local _, me = getChar()
+			if not me or dead or paused or carried then continue end
+			local chasing = os.clock() > rest and sees(me)
+
+			if chasing and ((me.Position - here) * Vector3.new(1, 0, 1)).Magnitude < 7 then
+				main(6)
+				caption("Nicec00lkid: Hey!", spot)
+				sound("niceHey")
+				me.Anchored = true
+				task.wait(0.8)
+				local won
+				if not over() and not dead and not paused then won = quiz() end
+				if not paused and me.Parent then me.Anchored = false end
+				if over() then return end
+				if won == true then
+					caption("Nicec00lkid: Yay!", spot)
+					sound("niceWin")
+					for i = 0, 17 do
+						if over() then return end
+						show("Nice_YaySheet_roblox.png", i, 5)
+						task.wait(0.1)
+					end
+				elseif won == false then
+					main(11)
+					caption("Nicec00lkid: AAAAAAA!", spot)
+					sound("niceScream" .. math.random(0, 1))
+					local noise = make("Part", { Anchored = true, CanCollide = false, CanQuery = false,
+						Transparency = 1, Size = Vector3.one, CFrame = CFrame.new(here) }, world)
+					Debris:AddItem(noise, 30)
+					lure = noise -- Foxo comes to the sound
+					task.wait(2.5)
+				end
+				safeUntil, rest, points = os.clock() + 3, os.clock() + 20, nil
+				continue
+			end
+
+			if chasing then
+				if os.clock() > nextPath then
+					nextPath, target = os.clock() + 0.4, me.Position
+					points = pointsTo(route, here, target)
+				end
+			elseif not points or #points < 2 then
+				target = schoolOn and randomSchoolSpot(here, 25)
+					or ground(here + Vector3.new(math.random(-30, 30), 0, math.random(-30, 30)), 3) or here
+				points = pointsTo(route, here, target)
+			end
+
+			local goal = points and points[2]
+			if not goal then continue end
+			local flat = (goal - here) * Vector3.new(1, 0, 1)
+			if flat.Magnitude < 1 then
+				table.remove(points, 2)
+				continue
+			end
+			local step = math.min((chasing and 30 or 8) * dt, flat.Magnitude)
+			local nextPos = stepToward(here, goal, step)
+			if nextPos then here = nextPos else points = nil end
+			body.CFrame = CFrame.new(here + Vector3.new(0, 3.5, 0))
+			main(1 + math.floor(os.clock() * (chasing and 12 or 6)) % 3)
+		end
+	end)
+end
+
 local function newRound(root)
 	roundId += 1
 	local id = roundId
@@ -1585,6 +1745,7 @@ local function newRound(root)
 		slots = { "ext", "mallet", "water", "oos", "fire" }
 		carried, naughtyAt = false, -10
 		startRev(root, id)
+		startNice(root, id)
 	end
 
 	if mode == "clones" then
@@ -2144,3 +2305,184 @@ local function start(char)
 end
 player.CharacterAdded:Connect(start)
 if player.Character then task.spawn(start, player.Character) end
+
+-- ========= PLAYER MODEL (by mrfloppa1234) =========
+-- V = see yourself, G = male/female, H = mouth, J = model on/off
+task.spawn(function()
+	local function load(name)
+		local file = "foxo_" .. name .. ".mesh"
+		if not isfolder("FoxoAssets") then makefolder("FoxoAssets") end
+		if not isfolder("FoxoAssets/models") then makefolder("FoxoAssets/models") end
+		local path = "FoxoAssets/models/" .. file
+		if not isfile(path) then
+			local data = game:HttpGet(BASE .. "models/" .. file)
+			assert(data:sub(1, 7) == "version", "not found on GitHub: models/" .. file)
+			writefile(path, data)
+		end
+		return getcustomasset(path)
+	end
+
+	local GRAY, BLACK = Color3.fromRGB(140, 140, 140), Color3.fromRGB(10, 10, 10)
+	local WHITE = Color3.fromRGB(245, 245, 245)
+	local COLORS = { head = GRAY, torso = GRAY, legA = GRAY, legB = GRAY, armA = GRAY, armB = GRAY,
+		eyes = WHITE, pupils = BLACK, face = BLACK, lashes = BLACK,
+		mouth_smile = BLACK, mouth_open = BLACK, mouth_sad = BLACK }
+
+	local folder = Instance.new("Folder")
+	folder.Name, folder.Parent = "FoxoPlayerModel", workspace
+	local parts = {}
+	local ok, problem = pcall(function()
+		for name, color in COLORS do
+			local part = Instance.new("Part")
+			part.Name, part.Color, part.Material = name, color, Enum.Material.SmoothPlastic
+			part.Size, part.Anchored, part.CastShadow = Vector3.one, true, false
+			part.CanCollide, part.CanQuery, part.CanTouch = false, false, false
+			local mesh = Instance.new("SpecialMesh")
+			mesh.MeshType, mesh.MeshId = Enum.MeshType.FileMesh, load(name)
+			mesh.Parent = part
+			part.Parent = folder
+			parts[name] = part
+		end
+	end)
+	if not ok then
+		local label = Instance.new("TextLabel")
+		label.Size, label.Position = UDim2.new(0.7, 0, 0, 80), UDim2.fromScale(0.15, 0.3)
+		label.Text, label.TextWrapped, label.TextSize = "MODEL ERROR: " .. tostring(problem), true, 16
+		label.Parent = gui
+		folder:Destroy()
+		return
+	end
+
+	-- ========= SETTINGS (a proper settings page comes later) =========
+	local enabled, female, preview = true, false, false
+	local mouths, mouth = { "smile", "open", "sad" }, 1
+	local hidden = {} -- your normal avatar, to put back later
+
+	local function restore()
+		for part, value in hidden do part.Transparency = value end
+		table.clear(hidden)
+	end
+
+	local panel = Instance.new("Frame")
+	panel.BackgroundTransparency, panel.Position, panel.Size = 1, UDim2.new(0, 118, 0, 124), UDim2.fromOffset(120, 180)
+	panel.Visible, panel.Parent = false, gui
+	local open = Instance.new("TextButton")
+	open.Position, open.Size, open.Text = UDim2.new(0, 118, 0, 92), UDim2.fromOffset(90, 28), "MY MODEL"
+	open.BackgroundColor3, open.TextColor3 = Color3.fromRGB(255, 150, 0), Color3.new(1, 1, 1)
+	open.Font, open.TextSize, open.Parent = Enum.Font.FredokaOne, 14, gui
+	open.Activated:Connect(function() panel.Visible = not panel.Visible end)
+	local function button(y, fn)
+		local b = Instance.new("TextButton")
+		b.Position, b.Size = UDim2.fromOffset(0, y), UDim2.fromOffset(120, 28)
+		b.BackgroundColor3, b.TextColor3 = Color3.fromRGB(255, 150, 0), Color3.new(1, 1, 1)
+		b.Font, b.TextSize, b.Parent = Enum.Font.FredokaOne, 14, panel
+		b.Activated:Connect(fn)
+		return b
+	end
+	local seeButton, genderButton, mouthButton, modelButton
+	local free = Instance.new("TextButton") -- frees the mouse while you look at yourself
+	free.Size, free.Text, free.Modal, free.Visible, free.Parent = UDim2.new(), "", true, false, gui
+
+	local function labels()
+		seeButton.Text = preview and "BACK" or "SEE ME"
+		genderButton.Text = female and "FEMALE" or "MALE"
+		mouthButton.Text = "MOUTH: " .. mouths[mouth]:upper()
+		modelButton.Text = enabled and "MODEL: ON" or "MODEL: OFF"
+	end
+	local function togglePreview()
+		preview = not preview
+		free.Visible = preview
+		if not preview then camera.CameraType = Enum.CameraType.Custom end
+		labels()
+	end
+	local function toggleGender() female = not female; labels() end
+	local function nextMouth() mouth = mouth % #mouths + 1; labels() end
+	local function toggleModel()
+		enabled = not enabled
+		if not enabled then restore() end
+		labels()
+	end
+	seeButton = button(0, togglePreview)
+	genderButton = button(32, toggleGender)
+	mouthButton = button(64, nextMouth)
+	modelButton = button(96, toggleModel)
+	local credit = Instance.new("TextLabel")
+	credit.BackgroundTransparency, credit.Position, credit.Size = 1, UDim2.fromOffset(0, 128), UDim2.fromOffset(120, 34)
+	credit.Text, credit.TextWrapped = "Player model by mrfloppa1234", true
+	credit.TextColor3, credit.TextStrokeTransparency, credit.TextSize = Color3.new(1, 1, 1), 0, 13
+	credit.Font, credit.Parent = Enum.Font.FredokaOne, panel
+	labels()
+
+	local keys = { [Enum.KeyCode.V] = togglePreview, [Enum.KeyCode.G] = toggleGender,
+		[Enum.KeyCode.H] = nextMouth, [Enum.KeyCode.J] = toggleModel }
+	UIS.InputBegan:Connect(function(input, processed)
+		if not processed and keys[input.KeyCode] then keys[input.KeyCode]() end
+	end)
+
+	-- ========= ANIMATION =========
+	local walkTime, eyes = 0, Vector2.zero
+
+	RunService:BindToRenderStep("FoxoPlayerModel", Enum.RenderPriority.Camera.Value + 3, function(dt)
+		local char = player.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not (enabled and root and hum) then
+			for _, part in parts do part.Transparency = 1 end
+			return
+		end
+
+		for _, d in char:GetDescendants() do
+			if (d:IsA("BasePart") or d:IsA("Decal")) and d.Transparency < 1 then
+				hidden[d] = d.Transparency
+				d.Transparency = 1
+			end
+		end
+
+		local drop = hum.RigType == Enum.HumanoidRigType.R6 and 3 or hum.HipHeight + root.Size.Y / 2
+		local base = root.CFrame * CFrame.new(0, -drop, 0)
+
+		-- the jumpscare and the book need the camera for themselves
+		if preview and (dead or paused) then
+			preview, free.Visible = false, false
+			labels()
+		end
+
+		-- where the eyes look: at your finger or mouse in SEE ME, otherwise where the camera turns
+		local want
+		if preview then
+			camera.CameraType = Enum.CameraType.Scriptable
+			local middle = root.Position + Vector3.new(0, 0.3, 0)
+			camera.CFrame = CFrame.lookAt(middle + root.CFrame.LookVector * 9, middle)
+			local mouse = UIS:GetMouseLocation() / camera.ViewportSize
+			want = Vector2.new(mouse.X - 0.5, 0.45 - mouse.Y) * 2
+		else
+			local look = root.CFrame:VectorToObjectSpace(camera.CFrame.LookVector)
+			want = Vector2.new(look.X, look.Y) * 1.5
+		end
+		want = Vector2.new(math.clamp(want.X, -1, 1), math.clamp(want.Y, -1, 1))
+		eyes = eyes:Lerp(want, math.min(1, dt * 12))
+
+		local moving = hum.MoveDirection.Magnitude > 0
+		walkTime = moving and walkTime + dt * hum.WalkSpeed * 0.55 or 0
+		local swing = moving and math.sin(walkTime) * 0.7 or 0
+
+		-- turn a limb around its joint
+		local function joint(x, y, turn)
+			return base * CFrame.new(x, y, 0) * turn * CFrame.new(-x, -y, 0)
+		end
+		for name, part in parts do
+			local cf = base
+			if name == "legA" then cf = joint(0.12, 1.4, CFrame.Angles(swing, 0, 0))
+			elseif name == "legB" then cf = joint(-0.21, 1.4, CFrame.Angles(-swing, 0, 0))
+			elseif name == "armA" then cf = joint(-0.35, 2.15, CFrame.Angles(-swing, 0, 0) * CFrame.Angles(0, 0, 1.3))
+			elseif name == "armB" then cf = joint(0.25, 2.15, CFrame.Angles(swing, 0, 0) * CFrame.Angles(0, 0, -1.3))
+			elseif name == "pupils" then cf = base * CFrame.new(eyes.X * 0.09, eyes.Y * 0.1, -0.01) end
+			part.CFrame = cf
+
+			local show = preview
+			if name == "lashes" then show = show and female end
+			if name:sub(1, 6) == "mouth_" then show = show and name == "mouth_" .. mouths[mouth] end
+			part.Transparency = show and 0 or 1 -- hidden in first person so it does not block your view
+		end
+	end)
+end)
