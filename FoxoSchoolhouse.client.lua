@@ -1278,6 +1278,7 @@ local function useSelected()
 	if root and id and not dead and not carried then
 		slots[selected] = nil
 		usedItem, naughtyAt = true, os.clock()
+		gui:SetAttribute("Grab", os.clock()) -- hand animation
 		refresh()
 		use[id](root)
 	end
@@ -1318,6 +1319,7 @@ local function pickup(pos, id)
 		{ StudsOffsetWorldSpace = Vector3.new(0, 0.6, 0) }):Play()
 	local click = make("ClickDetector", { MaxActivationDistance = 12, CursorIcon = asset(IMG.cursor) }, p)
 	local function take()
+		gui:SetAttribute("Grab", os.clock())
 		if dead or carried or not p.Parent then return end
 		pickups[p] = nil
 		local round = roundId
@@ -2420,13 +2422,58 @@ task.spawn(function()
 	end)
 
 	-- ========= ANIMATION =========
+	local JUMP_HEIGHT = 1.2 -- really low
+	local FLOAT = 0.45 -- how much of gravity is cancelled in the air (slower jump)
 	local walkTime, eyes = 0, Vector2.zero
+	local reach, airTime, walled, nextCheck = 0, 0, false, 0
+	local fall = nil -- ragdoll state while dead
+	local jumpFor, float, oldJump = nil, nil, nil
+
+	-- low, floaty jump. Puts your normal jump back when the model is off
+	local function jumping(hum, root, on)
+		if jumpFor ~= hum then
+			if float then float:Destroy() end
+			jumpFor = hum
+			oldJump = { hum.UseJumpPower, hum.JumpHeight, hum.JumpPower }
+			local attachment = Instance.new("Attachment")
+			attachment.Parent = root
+			float = Instance.new("VectorForce")
+			float.Attachment0, float.RelativeTo, float.ApplyAtCenterOfMass = attachment, Enum.ActuatorRelativeTo.World, true
+			float.Enabled, float.Parent = false, root
+		end
+		local state = hum:GetState()
+		local inAir = state == Enum.HumanoidStateType.Jumping or state == Enum.HumanoidStateType.Freefall
+		if on then
+			hum.UseJumpPower, hum.JumpHeight = false, JUMP_HEIGHT
+			float.Force = Vector3.new(0, root.AssemblyMass * workspace.Gravity * FLOAT, 0)
+		else
+			hum.UseJumpPower = oldJump[1]
+			if oldJump[1] then hum.JumpPower = oldJump[3] else hum.JumpHeight = oldJump[2] end
+		end
+		float.Enabled = on and inAir
+		return inAir
+	end
+
+	local function nearWall(char, root)
+		local params = RaycastParams.new()
+		params.FilterDescendantsInstances = { char, folder }
+		params.RespectCanCollide = true
+		return workspace:Raycast(root.Position, root.CFrame.LookVector * 2.6, params) ~= nil
+	end
+
+	-- where each arm and leg joins the body
+	local PIVOT = { legA = Vector3.new(0.12, 1.4, 0), legB = Vector3.new(-0.21, 1.4, 0),
+		armA = Vector3.new(-0.35, 2.15, 0), armB = Vector3.new(0.25, 2.15, 0) }
+	local HEAD = { head = true, eyes = true, pupils = true, face = true, lashes = true,
+		mouth_smile = true, mouth_open = true, mouth_sad = true }
 
 	RunService:BindToRenderStep("FoxoPlayerModel", Enum.RenderPriority.Camera.Value + 3, function(dt)
 		local char = player.Character
 		local root = char and char:FindFirstChild("HumanoidRootPart")
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		if not (enabled and root and hum) then
+		if not (root and hum) then return end -- keep the ragdoll until you respawn
+		if not enabled then
+			jumping(hum, root, false)
 			for _, part in parts do part.Transparency = 1 end
 			return
 		end
@@ -2438,16 +2485,39 @@ task.spawn(function()
 			end
 		end
 
+		local alive = hum.Health > 0
+		if alive then
+			fall = nil
+		elseif not fall then
+			local drop = hum.HipHeight + root.Size.Y / 2
+			fall = { base = root.CFrame * CFrame.new(0, -drop, 0), angle = 0, speed = 1, time = 0 }
+		end
+
+		local inAir = alive and jumping(hum, root, true)
+		airTime = inAir and airTime + dt or 0
+		if os.clock() > nextCheck then
+			nextCheck = os.clock() + 0.1
+			walled = alive and nearWall(char, root)
+		end
+
 		local drop = hum.RigType == Enum.HumanoidRigType.R6 and 3 or hum.HipHeight + root.Size.Y / 2
 		local base = root.CFrame * CFrame.new(0, -drop, 0)
 
-		-- the jumpscare and the book need the camera for themselves
+		local moving = alive and hum.MoveDirection.Magnitude > 0 and not inAir
+		local running_ = moving and hum.WalkSpeed > 20
+		walkTime = moving and walkTime + dt * hum.WalkSpeed * 0.55 or 0
+		local swing = moving and math.sin(walkTime) * (running_ and 1 or 0.6) or 0
+		local breathe = math.sin(os.clock() * 2) * 0.02
+
+		-- grabbing: a quick reach out and back
+		local since = os.clock() - (gui:GetAttribute("Grab") or -10)
+		local grab = since < 0.45 and math.sin(since / 0.45 * math.pi) or 0
+		reach += ((walled and 1 or 0) - reach) * math.min(1, dt * 8)
+
 		if preview and (dead or paused) then
 			preview, free.Visible = false, false
 			labels()
 		end
-
-		-- where the eyes look: at your finger or mouse in SEE ME, otherwise where the camera turns
 		local want
 		if preview then
 			camera.CameraType = Enum.CameraType.Scriptable
@@ -2462,27 +2532,67 @@ task.spawn(function()
 		want = Vector2.new(math.clamp(want.X, -1, 1), math.clamp(want.Y, -1, 1))
 		eyes = eyes:Lerp(want, math.min(1, dt * 12))
 
-		local moving = hum.MoveDirection.Magnitude > 0
-		walkTime = moving and walkTime + dt * hum.WalkSpeed * 0.55 or 0
-		local swing = moving and math.sin(walkTime) * 0.7 or 0
-
-		-- turn a limb around its joint
-		local function joint(x, y, turn)
-			return base * CFrame.new(x, y, 0) * turn * CFrame.new(-x, -y, 0)
+		-- ragdoll: tip over backwards, bounce once, arms and legs flop
+		local flop = 0
+		if fall then
+			fall.time += dt
+			fall.speed += dt * (2 + 9 * math.sin(fall.angle))
+			fall.angle += fall.speed * dt
+			if fall.angle > 1.5 then
+				fall.angle, fall.speed = 1.5, fall.speed > 1.5 and -fall.speed * 0.25 or 0
+			end
+			flop = math.min(1, fall.time * 3)
+			base = fall.base * CFrame.new(0, 0.3 * flop, 0) * CFrame.Angles(fall.angle, 0, 0)
+			camera.CameraType = Enum.CameraType.Scriptable
+			local at = fall.base.Position + Vector3.new(0, 1, 0)
+			camera.CFrame = CFrame.lookAt(at + fall.base:VectorToWorldSpace(Vector3.new(6, 4, -5)), at)
 		end
-		for name, part in parts do
-			local cf = base
-			if name == "legA" then cf = joint(0.12, 1.4, CFrame.Angles(swing, 0, 0))
-			elseif name == "legB" then cf = joint(-0.21, 1.4, CFrame.Angles(-swing, 0, 0))
-			elseif name == "armA" then cf = joint(-0.35, 2.15, CFrame.Angles(-swing, 0, 0) * CFrame.Angles(0, 0, 1.3))
-			elseif name == "armB" then cf = joint(0.25, 2.15, CFrame.Angles(swing, 0, 0) * CFrame.Angles(0, 0, -1.3))
-			elseif name == "pupils" then cf = base * CFrame.new(eyes.X * 0.09, eyes.Y * 0.1, -0.01) end
-			part.CFrame = cf
 
-			local show = preview
+		local function joint(pivot, turn, from)
+			return (from or base) * CFrame.new(pivot) * turn * CFrame.new(-pivot)
+		end
+
+		for name, part in parts do
+			local side = (name == "armA" or name == "legA") and 1 or -1
+			local cf = base * CFrame.new(0, (name == "torso" or HEAD[name]) and breathe or 0, 0)
+			if name == "legA" or name == "legB" then
+				local bend = swing * side
+				if inAir then bend = side * 0.35 + 0.3 end
+				if fall then bend = flop * (0.5 + side * 0.4) end
+				cf = joint(PIVOT[name], CFrame.Angles(bend, 0, fall and side * 0.3 * flop or 0))
+			elseif name == "armA" or name == "armB" then
+				local down = 1.3 -- arms hanging
+				local forward = -swing * side
+				if inAir then down = -0.6 + math.min(airTime, 0.6) end
+				-- swing the whole arm from hanging toward straight ahead
+				local ahead = math.max(reach, name == "armB" and grab or 0)
+				local hang = CFrame.Angles(forward, 0, 0) * CFrame.Angles(0, 0, down * side)
+				local point = CFrame.Angles(reach * 0.25, 0, 0) * CFrame.Angles(0, -math.pi / 2 * side, 0)
+				local turn = hang:Lerp(point, ahead)
+				if fall then turn = CFrame.Angles(side * 1.4 * flop, 0, side * (1.3 - 1.9 * flop)) end
+				cf = joint(PIVOT[name], turn)
+			elseif name == "pupils" then
+				cf = cf * CFrame.new(eyes.X * 0.09, eyes.Y * 0.1, -0.01)
+			end
+
+			local show = preview or fall ~= nil
+			-- your own hands in first person
+			if not show and (name == "armA" or name == "armB") and camera.CameraType == Enum.CameraType.Custom then
+				local ahead = math.max(reach, name == "armB" and grab or 0)
+				local bob = Vector3.new(math.sin(walkTime) * 0.04, math.abs(math.cos(walkTime)) * 0.05, 0)
+				if not moving then bob = Vector3.new(0, breathe, 0) end
+				local shoulder = Vector3.new(-0.95 * side + 0.25 * side * ahead, -1.15 + 0.45 * reach, 0.15 - 0.55 * ahead)
+				cf = camera.CFrame * CFrame.new(shoulder + bob)
+					* CFrame.Angles(0.2 + swing * side * 0.25 + (inAir and 0.3 or 0) + reach * 0.25, 0, 0)
+					* CFrame.Angles(0, -math.pi / 2 * side, 0) * CFrame.new(-PIVOT[name])
+				show = true
+			end
 			if name == "lashes" then show = show and female end
-			if name:sub(1, 6) == "mouth_" then show = show and name == "mouth_" .. mouths[mouth] end
-			part.Transparency = show and 0 or 1 -- hidden in first person so it does not block your view
+			if name:sub(1, 6) == "mouth_" then
+				show = show and name == "mouth_" .. (fall and "sad" or mouths[mouth])
+			end
+			part.CFrame = cf
+			part.Transparency = show and 0 or 1
 		end
 	end)
 end)
